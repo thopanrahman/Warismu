@@ -134,7 +134,7 @@ const hasilKalkulasi = computed(() => {
             </h3>
             <button
               type="button"
-              class="text-xs font-bold text-ink-500 hover:text-danger-DEFAULT transition-colors"
+              class="text-xs font-bold text-ink-500 hover:text-danger transition-colors"
               @click="resetForm"
             >
               <i class="fa-solid fa-rotate-left mr-1"></i> Reset
@@ -466,27 +466,38 @@ const hasilKalkulasi = computed(() => {
             </div>
 
             <!-- Kakek & Nenek -->
-            <div class="grid sm:grid-cols-2 gap-3">
-              <div class="p-3.5 rounded-xl border border-forest-900/10 bg-canvas flex items-center justify-between">
+            <div class="grid sm:grid-cols-3 gap-3">
+              <div class="p-3.5 rounded-xl border border-forest-900/10 bg-canvas flex items-center justify-between gap-2">
                 <span class="font-bold text-xs text-ink-900">Kakek (Pihak Ayah)</span>
                 <button
                   type="button"
-                  class="px-3 py-1 rounded text-xs font-bold border"
-                  :class="ahliWaris.kakek ? 'bg-forest-900 text-white' : 'bg-white text-ink-600'"
+                  class="px-3 py-1 rounded text-xs font-bold border shrink-0"
+                  :class="ahliWaris.kakek ? 'bg-forest-900 text-white border-forest-900' : 'bg-white text-ink-600 border-forest-900/15'"
                   @click="ahliWaris.kakek = ahliWaris.kakek ? 0 : 1"
                 >
                   {{ ahliWaris.kakek ? 'Ada' : 'Tidak' }}
                 </button>
               </div>
-              <div class="p-3.5 rounded-xl border border-forest-900/10 bg-canvas flex items-center justify-between">
+              <div class="p-3.5 rounded-xl border border-forest-900/10 bg-canvas flex items-center justify-between gap-2">
                 <span class="font-bold text-xs text-ink-900">Nenek (Pihak Ibu)</span>
                 <button
                   type="button"
-                  class="px-3 py-1 rounded text-xs font-bold border"
-                  :class="ahliWaris.nenek ? 'bg-forest-900 text-white' : 'bg-white text-ink-600'"
+                  class="px-3 py-1 rounded text-xs font-bold border shrink-0"
+                  :class="ahliWaris.nenek ? 'bg-forest-900 text-white border-forest-900' : 'bg-white text-ink-600 border-forest-900/15'"
                   @click="ahliWaris.nenek = ahliWaris.nenek ? 0 : 1"
                 >
                   {{ ahliWaris.nenek ? 'Ada' : 'Tidak' }}
+                </button>
+              </div>
+              <div class="p-3.5 rounded-xl border border-forest-900/10 bg-canvas flex items-center justify-between gap-2">
+                <span class="font-bold text-xs text-ink-900">Nenek (Pihak Ayah)</span>
+                <button
+                  type="button"
+                  class="px-3 py-1 rounded text-xs font-bold border shrink-0"
+                  :class="ahliWaris.ibu_kakek ? 'bg-forest-900 text-white border-forest-900' : 'bg-white text-ink-600 border-forest-900/15'"
+                  @click="ahliWaris.ibu_kakek = ahliWaris.ibu_kakek ? 0 : 1"
+                >
+                  {{ ahliWaris.ibu_kakek ? 'Ada' : 'Tidak' }}
                 </button>
               </div>
             </div>
@@ -511,6 +522,40 @@ const hasilKalkulasi = computed(() => {
                   <button type="button" class="w-8 h-8 rounded border bg-white grid place-items-center text-xs" @click="kurang('saudari_kandung')">-</button>
                   <span class="w-6 text-center font-bold text-xs font-mono">{{ ahliWaris.saudari_kandung }}</span>
                   <button type="button" class="w-8 h-8 rounded border bg-white grid place-items-center text-xs" @click="tambah('saudari_kandung')">+</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Saudara/i Seayah & Seibu -->
+            <div class="grid sm:grid-cols-3 gap-3">
+              <div class="p-3.5 rounded-xl border border-forest-900/10 bg-canvas flex items-center justify-between gap-2">
+                <div>
+                  <p class="font-bold text-xs text-ink-900">Saudara Lk Seayah</p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" class="w-7 h-7 rounded border bg-white grid place-items-center text-xs" @click="kurang('saudara_tiri_seayah')">-</button>
+                  <span class="w-5 text-center font-bold text-xs font-mono">{{ ahliWaris.saudara_tiri_seayah }}</span>
+                  <button type="button" class="w-7 h-7 rounded border bg-white grid place-items-center text-xs" @click="tambah('saudara_tiri_seayah')">+</button>
+                </div>
+              </div>
+              <div class="p-3.5 rounded-xl border border-forest-900/10 bg-canvas flex items-center justify-between gap-2">
+                <div>
+                  <p class="font-bold text-xs text-ink-900">Saudari Pr Seayah</p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" class="w-7 h-7 rounded border bg-white grid place-items-center text-xs" @click="kurang('saudari_seayah')">-</button>
+                  <span class="w-5 text-center font-bold text-xs font-mono">{{ ahliWaris.saudari_seayah }}</span>
+                  <button type="button" class="w-7 h-7 rounded border bg-white grid place-items-center text-xs" @click="tambah('saudari_seayah')">+</button>
+                </div>
+              </div>
+              <div class="p-3.5 rounded-xl border border-forest-900/10 bg-canvas flex items-center justify-between gap-2">
+                <div>
+                  <p class="font-bold text-xs text-ink-900">Saudara/i Seibu</p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" class="w-7 h-7 rounded border bg-white grid place-items-center text-xs" @click="kurang('saudara_saudari_tiri_seibu')">-</button>
+                  <span class="w-5 text-center font-bold text-xs font-mono">{{ ahliWaris.saudara_saudari_tiri_seibu }}</span>
+                  <button type="button" class="w-7 h-7 rounded border bg-white grid place-items-center text-xs" @click="tambah('saudara_saudari_tiri_seibu')">+</button>
                 </div>
               </div>
             </div>

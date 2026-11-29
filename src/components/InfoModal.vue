@@ -1,10 +1,18 @@
 <script setup>
+import { onMounted, onUnmounted } from 'vue'
 import BrandLogo from './BrandLogo.vue'
 
-defineProps({
+const props = defineProps({
   terbuka: { type: Boolean, default: false },
 })
-defineEmits(['tutup'])
+const emit = defineEmits(['tutup'])
+
+function saatEscape(e) {
+  if (e.key === 'Escape' && props.terbuka) emit('tutup')
+}
+
+onMounted(() => window.addEventListener('keydown', saatEscape))
+onUnmounted(() => window.removeEventListener('keydown', saatEscape))
 </script>
 
 <template>

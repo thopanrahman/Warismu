@@ -3,7 +3,7 @@ import ContactForm from '../components/ContactForm.vue'
 
 const kanal = [
   { ikon: 'fa-solid fa-envelope', judul: 'Surat Elektronik', nilai: 'warismu@gmail.com' },
-  { ikon: 'fa-brands fa-whatsapp', judul: 'WhatsApp Bantuan', nilai: '+62 812-3456-7890' },
+  { ikon: 'fa-brands fa-github', judul: 'Repositori & Laporan Isu', nilai: 'github.com/thopanrahman/Warismu' },
   { ikon: 'fa-solid fa-location-dot', judul: 'Afiliasi Kampus', nilai: 'Institut Teknologi Kalimantan' },
 ]
 </script>

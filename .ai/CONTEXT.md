@@ -31,24 +31,35 @@
 │   └── CONTEXT.md                         # Dokumen konteks arsitektur ini
 ├── api/                                   # Vercel Serverless Functions (Node.js ESM)
 │   ├── auth/
-│   │   ├── login.js                       # POST /api/auth/login (verifikasi bcrypt + terbitkan JWT 7 hari)
-│   │   └── register.js                    # POST /api/auth/register (validasi + hash bcrypt + insert users)
+│   │   ├── [action].js                    # Router terpadu 8 endpoint /api/auth/* (register, verify-email, resend-verification, login, refresh, logout, forgot-password, reset-password)
+│   │   ├── login.js                       # Wrapper POST /api/auth/login -> [action].js
+│   │   └── register.js                    # Wrapper POST /api/auth/register -> [action].js
 │   ├── lib/
-│   │   ├── auth.js                        # Helper verifikasi header Authorization: Bearer <JWT>
-│   │   ├── db.js                          # Singleton pg.Pool ke PostgreSQL Supabase (port 6543 pooler)
+│   │   ├── auth.js                        # Helper JWT HS256 (15m), SHA-256 token hash, normalisasi email & password
+│   │   ├── cookies.js                     # Helper Cookie HttpOnly (warismu_rt, 7d, SameSite=Lax, Path=/api/auth)
+│   │   ├── db.js                          # Singleton pg.Pool ke PostgreSQL Supabase (port 6543 pooler) + dalamTransaksi()
 │   │   ├── faraidh.js                     # Normalisasi 23 field ahli waris & wrapper hitungFaraid()
-│   │   ├── faraidhLokal.js                # Mesin hitung faraid deterministik backend (port Faraidh-API)
-│   │   └── llmRouter.js                   # Router multi-LLM dengan fallback berantai & timeout budget
+│   │   ├── faraidhLokal.js                # Mesin hitung faraid deterministik terpadu (Single Source of Truth backend & frontend)
+│   │   ├── llmRouter.js                   # Router multi-LLM dengan fallback berantai, fail-fast & key guard
+│   │   ├── mailer.js                      # Adapter email transaksional (Brevo HTTP API -> Resend -> Console fallback)
+│   │   └── rateLimit.js                   # Sliding-window rate limiter berbasis tabel PostgreSQL auth_rate_limits
 │   ├── chat.js                            # POST /api/chat (orkestrator hybrid QnA / Ekstraksi -> Faraidh -> Narasi)
 │   ├── laporan.js                         # POST /api/laporan (simpan laporan jawaban AI ke tabel reports)
 │   └── riwayat.js                         # GET/POST/DELETE /api/riwayat (CRUD sesi chat di tabel sessions)
 ├── db/
-│   └── schema.sql                         # Skema PostgreSQL D1-D5 (users, sessions, consultations, reports, prompts)
+│   ├── migrations/
+│   │   ├── 001_auth_enhancement.sql       # Migrasi idempotent perluasan users & tabel auth_sessions, auth_tokens, auth_rate_limits
+│   │   ├── 001_auth_enhancement_rollback.sql # Skrip rollback terdokumentasi untuk migrasi 001
+│   │   └── 002_rls_and_indexes.sql        # Pengaktifan RLS ketat D1-D8, indeks kinerja, & fungsi pembersihan retensi 12 bulan
+│   └── schema.sql                         # Skema PostgreSQL D1-D8 (users, sessions, consultations, reports, prompts, auth_sessions, auth_tokens, auth_rate_limits)
 ├── docs/
+│   ├── architecture/                      # Spesifikasi arsitektur & kontrak API autentikasi
+│   ├── audit/WARISMU_READINESS_AUDIT.md   # Laporan audit & readiness lengkap
 │   ├── design/DESIGN_SYSTEM.md            # Spesifikasi sistem desain Modern Islamic Editorial
-│   ├── maintenance/                       # Laporan audit struktur repository & migration manifest
+│   ├── maintenance/                       # Laporan audit struktur repository, alignment Faraid & migration manifest
 │   ├── references/                        # Ringkasan struktur bab buku Fikih Faraidh (Dr. Khairuddin, M.Ag)
-│   └── CHANGELOG.md                       # Log perubahan dan hasil peer testing
+│   ├── testing/AUTH_TEST_PLAN.md          # Rencana & hasil pengujian Black Box / White Box
+│   └── CHANGELOG.md                       # Log perubahan dan hasil pengujian
 ├── public/
 │   ├── images/panduan/                    # 15 gambar cover artikel panduan (01 s/d 15)
 │   ├── _redirects                         # Aturan SPA fallback static hosting
@@ -58,13 +69,14 @@
 │   ├── components/                        # 13 komponen UI aktif
 │   ├── data/panduan.js                    # Konten 15 artikel Pustaka Faraid
 │   ├── lib/
-│   │   ├── akun.js                        # State token/user localStorage, panggilApi(), migrasiSesiTamu()
-│   │   └── faraidhCalculator.js           # Mesin hitung kalkulator interaktif sisi klien
-│   ├── pages/                             # 9 komponen halaman rute
+│   │   ├── akun.js                        # Dual-Token in-memory accessToken, silent refresh panggilApi(), migrasiSesiTamu()
+│   │   └── faraidhCalculator.js           # Wrapper kalkulator interaktif klien (mengimpor solver dari ../../api/lib/faraidhLokal.js)
+│   ├── pages/                             # 12 komponen halaman rute (termasuk VerifyEmail, ForgotPassword, ResetPassword)
 │   ├── router/index.js                    # Konfigurasi Vue Router (createWebHashHistory)
 │   ├── styles/main.css                    # Entrypoint Tailwind CSS, font classes, grain overlay, print CSS
 │   ├── App.vue                            # Layout utama (Navbar + RouterView + conditional Footer)
-│   └── main.js                            # Bootstrap Vue App
+│   └── main.js                            # Bootstrap Vue App + muatSesiAwal()
+├── tests/                                 # 42 automated tests (faraid.golden.test.js, auth.test.js, ai-chat.test.js)
 ├── archive/quarantine/                    # Lokasi karantina sementara aset/komponen lama
 ├── index.html                             # Entrypoint HTML Vite + Google Fonts preconnect
 ├── tailwind.config.js                     # Definisi token warna forest/waris/sage/ink/dalil/danger & font
@@ -80,7 +92,7 @@
 - **Styling:** Tailwind CSS `^3.4.19`, PostCSS, Autoprefixer, `@fortawesome/fontawesome-free` `^7.3.1`.
 - **Backend Serverless:** Node.js ESM di folder `api/`. Saat menjalankan `npm run dev`, plugin `apiLokalDev()` di `vite.config.js` menyuntikkan `.env.local` ke `process.env` dan mengeksekusi handler di `api/` secara langsung tanpa memerlukan `vercel dev`.
 - **Database:** Supabase PostgreSQL menggunakan paket `pg` (`^8.23.1`) melalui connection pooler (`port 6543`, `?pgbouncer=true`, `max: 5` koneksi per instance serverless).
-- **Authentication:** Stateless JWT (`jsonwebtoken` `^9.0.3`) dan hashing password `bcryptjs` (`^3.0.3`). Token disimpan di browser pada `localStorage` (`warismu_token` dan `warismu_user`).
+- **Authentication:** Dual-Token Architecture — Short-lived Access Token JWT HS256 (15 menit, disimpan di memori `src/lib/akun.js`) + Long-lived Refresh Token (7 hari, disimpan di cookie `HttpOnly; Secure; SameSite=Lax; Path=/api/auth` dan di-hash SHA-256 pada tabel `auth_sessions` dengan rotasi token & deteksi reuse), hashing password `bcryptjs` (`^3.0.3`, cost 10), verifikasi email wajib (TTL 24 jam), reset password via email link (TTL 45 menit + cabut seluruh sesi), dan pengiriman email transaksional melalui Brevo HTTP API (`api/lib/mailer.js`).
 
 ---
 

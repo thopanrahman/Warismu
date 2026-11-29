@@ -2,7 +2,7 @@
 
 - **Proyek:** WarisMu — Asisten Edukasi & Simulasi Waris Islam (Faraid)
 - **Target Stack:** Vue 3 + Vite (SPA Hash Router), Node.js ESM Serverless Functions (Vercel), Supabase PostgreSQL (`pg` Pooler Port 6543)
-- **Status Dokumen:** Rancangan Arsitektur Final (Menunggu Persetujuan Implementasi)
+- **Status Dokumen:** **Terimplementasi & Terverifikasi Otomatis** (`api/auth/[action].js`, `tests/auth.test.js` — 10/10 PASS; migrasi Supabase live menunggu eksekusi pemilik proyek)
 
 ---
 

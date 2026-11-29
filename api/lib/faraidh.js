@@ -12,7 +12,7 @@
 // Karena itu perhitungan dijalankan oleh mesin lokal di ./faraidhLokal.js,
 // yang merupakan port algoritma repo tersebut. Set FARAIDH_API_URL bila ingin
 // memakai instance daring; bila instance itu gagal, mesin lokal dipakai lagi.
-import { hitungFaraidLokal } from './faraidhLokal.js'
+import { hitungFaraidDetail } from './faraidhLokal.js'
 
 const TIMEOUT_DEFAULT = 10_000
 
@@ -72,10 +72,11 @@ export function buatPayloadFaraid(dataJson = {}) {
   }
 }
 
-// Perhitungan di proses yang sama, memakai port algoritma Faraidh-API.
+// Perhitungan di proses yang sama, memakai mesin faraid deterministik terpadu.
 function hitungLokal(payload) {
   try {
-    const penerima = hitungFaraidLokal(payload.ahli_waris, payload.total_harta)
+    const detail = hitungFaraidDetail(payload.ahli_waris, payload.total_harta)
+    const penerima = detail?.penerima_waris
     if (!Array.isArray(penerima) || penerima.length === 0) {
       return {
         ok: false,
@@ -84,7 +85,19 @@ function hitungLokal(payload) {
         payload,
       }
     }
-    return { ok: true, data: { penerima_waris: penerima }, payload, sumber: 'mesin lokal' }
+    return {
+      ok: true,
+      data: {
+        penerima_waris: penerima,
+        ahli_waris_terhalang: detail.ahli_waris_terhalang || [],
+        kasus_khusus: detail.kasus_khusus || 'normal',
+        catatan_khusus: detail.catatan_khusus || [],
+        asal_masalah: detail.asal_masalah,
+        asal_masalah_akhir: detail.asal_masalah_akhir,
+      },
+      payload,
+      sumber: 'mesin lokal',
+    }
   } catch (galat) {
     return {
       ok: false,

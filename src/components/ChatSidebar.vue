@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import PanelIcon from './PanelIcon.vue'
 import BrandLogo from './BrandLogo.vue'
@@ -14,14 +14,19 @@ const props = defineProps({
 })
 defineEmits(['baru', 'pilih', 'hapus', 'tutup', 'cari'])
 
-const pengguna = computed(() => ambilPengguna())
+const pengguna = ref(ambilPengguna())
+function sinkronPengguna() {
+  pengguna.value = ambilPengguna()
+}
+onMounted(() => window.addEventListener('warismu:auth-changed', sinkronPengguna))
+onUnmounted(() => window.removeEventListener('warismu:auth-changed', sinkronPengguna))
 const inisial = computed(() => {
   const n = pengguna.value?.nama || '?'
   return n.trim().charAt(0).toUpperCase()
 })
 
-function keluar() {
-  keluarAkun()
+async function keluar() {
+  await keluarAkun()
   location.reload()
 }
 

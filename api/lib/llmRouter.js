@@ -28,11 +28,17 @@ export const DISCLAIMER_DEFAULT =
 // stabil (gemini-3.5-flash sering 503 "high demand"). Nama polos
 // "gemini-flash-lite" tidak terdaftar di API (404), jadi dipakai nama resmi
 // server: gemini-3.5-flash-lite -> gemini-flash-lite-latest.
-const MODEL_GEMINI = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
-const MODEL_GEMINI_CADANGAN = (process.env.GEMINI_MODEL_CADANGAN || 'gemini-3.5-flash,gemini-flash-lite-latest')
-  .split(',')
-  .map((m) => m.trim())
-  .filter(Boolean)
+function modelGeminiUtama() {
+  return (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim()
+}
+
+function daftarModelGeminiCadangan() {
+  const mentah = process.env.GEMINI_MODEL_CADANGAN ?? 'gemini-3.5-flash,gemini-flash-lite-latest'
+  return mentah
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean)
+}
 
 // Konfigurasi endpoint OpenAI-compatible (DeepSeek Zro, OpenRouter, OpenAI, NVIDIA)
 const DEEPSEEK_BASE_URL_DEFAULT = 'https://zro.moonmath.ai/v1'
@@ -374,13 +380,14 @@ async function panggilGemini(promptSistem, isi, temperature, budgetMs) {
     return { ok: false, code: 'NO_KEY', error: 'GEMINI_API_KEY belum diset' }
   }
 
+  const modelUtama = modelGeminiUtama()
   // GEMINI_API_URL manual (mis. stub uji) → jangan ganti-ganti model.
   if (process.env.GEMINI_API_URL) {
-    const hasil = await panggilSatuModelGemini(MODEL_GEMINI, promptSistem, isi, temperature, budgetMs)
-    return { ...hasil, provider: 'gemini', model: MODEL_GEMINI }
+    const hasil = await panggilSatuModelGemini(modelUtama, promptSistem, isi, temperature, budgetMs)
+    return { ...hasil, provider: 'gemini', model: modelUtama }
   }
 
-  const daftarModel = [...new Set([MODEL_GEMINI, ...MODEL_GEMINI_CADANGAN])]
+  const daftarModel = [...new Set([modelUtama, ...daftarModelGeminiCadangan()])]
   const mulai = Date.now()
   let terakhir = { ok: false, code: 'NO_KEY', error: 'GEMINI_API_KEY belum diset' }
 
@@ -442,6 +449,17 @@ function daftarPenyediaChat() {
     reasoningEffort: effortNvidia,
   }))
 
+  const kunciOpenAiMentah = String(process.env.OPENAI_API_KEY || '').trim()
+  const kunciOpenRouterMentah = String(process.env.OPENROUTER_API_KEY || '').trim()
+  const openAiAdalahOpenRouter = kunciOpenAiMentah.startsWith('sk-or-v1-')
+  if (openAiAdalahOpenRouter && !kunciOpenRouterMentah) {
+    console.warn(
+      '[LLM] Peringatan: OPENAI_API_KEY terdeteksi berformat OpenRouter (sk-or-v1-...). Gunakan OPENROUTER_API_KEY di .env.local / Vercel.',
+    )
+  }
+  const kunciOpenRouter = kunciOpenRouterMentah || (openAiAdalahOpenRouter ? kunciOpenAiMentah : '')
+  const kunciOpenAi = openAiAdalahOpenRouter ? '' : kunciOpenAiMentah
+
   return [
     {
       id: 'deepseek',
@@ -457,7 +475,7 @@ function daftarPenyediaChat() {
       grup: 'openrouter',
       label: 'OpenRouter',
       url: urlChatOpenRouter(),
-      kunci: process.env.OPENROUTER_API_KEY,
+      kunci: kunciOpenRouter,
       model: process.env.OPENROUTER_MODEL || OPENROUTER_MODEL_DEFAULT,
       timeoutMs: envNomor('OPENROUTER_TIMEOUT_MS', BATAS_PENYEDIA_DEFAULT),
       extraHeaders: {
@@ -470,7 +488,7 @@ function daftarPenyediaChat() {
       grup: 'openai',
       label: 'OpenAI',
       url: urlChatOpenAI(),
-      kunci: process.env.OPENAI_API_KEY,
+      kunci: kunciOpenAi,
       model: process.env.OPENAI_MODEL || OPENAI_MODEL_DEFAULT,
       timeoutMs: envNomor('OPENAI_TIMEOUT_MS', BATAS_PENYEDIA_DEFAULT),
     },
@@ -480,7 +498,7 @@ function daftarPenyediaChat() {
 
 // Urutan grup penyedia. Default: Gemini -> DeepSeek (Zro) -> OpenRouter -> NVIDIA -> OpenAI.
 // NVIDIA ditaruh di belakang karena paling lambat / rawan timeout.
-function urutanPenyedia() {
+export function urutanPenyedia() {
   const bawaan = ['gemini', 'deepseek', 'openrouter', 'nvidia', 'openai']
   const dariEnv = String(process.env.LLM_PROVIDER_ORDER || '')
     .split(',')

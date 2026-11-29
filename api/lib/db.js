@@ -22,3 +22,23 @@ export function dapatkanPool() {
 export async function tanya(teks, params = []) {
   return dapatkanPool().query(teks, params)
 }
+
+// Menjalankan rangkaian query SQL dalam satu transaksi atomik (BEGIN -> COMMIT / ROLLBACK).
+export async function dalamTransaksi(callback) {
+  const client = await dapatkanPool().connect()
+  try {
+    await client.query('BEGIN')
+    const hasil = await callback((teks, params = []) => client.query(teks, params))
+    await client.query('COMMIT')
+    return hasil
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK')
+    } catch {
+      /* abaikan error rollback sekunder */
+    }
+    throw err
+  } finally {
+    client.release()
+  }
+}

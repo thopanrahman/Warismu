@@ -10,16 +10,16 @@
 
 Tidak ada duplikasi dengan endpoint bisnis yang sudah ada (`/api/chat`, `/api/riwayat`, `/api/laporan`). Dua endpoint lama (`register.js` dan `login.js`) disempurnakan kontraknya, dan enam endpoint siklus sesi/email ditambahkan:
 
-| No | Method | URL | File Handler | Status | Autentikasi | Rate Limit |
+| No | Method | URL | File Handler Aktual | Status | Autentikasi | Rate Limit |
 |---|---|---|---|---|---|---|
-| 1 | `POST` | `/api/auth/register` | `api/auth/register.js` | **Diperbarui** | Publik | Maks 5 req / 15 menit per IP |
-| 2 | `POST` | `/api/auth/verify-email` | `api/auth/verify-email.js` | **Baru** | Publik (Token) | Maks 10 req / 15 menit per IP |
-| 3 | `POST` | `/api/auth/resend-verification` | `api/auth/resend-verification.js` | **Baru** | Publik | Maks 1 req / 60 detik & 3 req / 15 menit per Email/IP |
-| 4 | `POST` | `/api/auth/login` | `api/auth/login.js` | **Diperbarui** | Publik | Maks 5 gagal / 15 menit per IP + Email (`FR-26`) |
-| 5 | `POST` | `/api/auth/refresh` | `api/auth/refresh.js` | **Baru** | Cookie `warismu_rt` | Maks 30 req / 15 menit per IP |
-| 6 | `POST` | `/api/auth/logout` | `api/auth/logout.js` | **Baru** | Cookie `warismu_rt` (Opsional Bearer) | Maks 20 req / 15 menit per IP |
-| 7 | `POST` | `/api/auth/forgot-password` | `api/auth/forgot-password.js` | **Baru** | Publik | Maks 1 req / 60 detik & 3 req / 15 menit per Email/IP |
-| 8 | `POST` | `/api/auth/reset-password` | `api/auth/reset-password.js` | **Baru** | Publik (Token) | Maks 5 req / 15 menit per IP |
+| 1 | `POST` | `/api/auth/register` | `api/auth/register.js` → `api/auth/[action].js` | **Terimplementasi** | Publik | Maks 5 req / 15 menit per IP |
+| 2 | `POST` | `/api/auth/verify-email` | `api/auth/[action].js` | **Terimplementasi** | Publik (Token) | Maks 10 req / 15 menit per IP |
+| 3 | `POST` | `/api/auth/resend-verification` | `api/auth/[action].js` | **Terimplementasi** | Publik | Maks 1 req / 60 detik & 3 req / 15 menit per Email/IP |
+| 4 | `POST` | `/api/auth/login` | `api/auth/login.js` → `api/auth/[action].js` | **Terimplementasi** | Publik | Maks 5 gagal / 15 menit per IP + Email (`FR-26`) |
+| 5 | `POST` | `/api/auth/refresh` | `api/auth/[action].js` | **Terimplementasi** | Cookie `warismu_rt` + Same-Origin | Maks 30 req / 15 menit per IP |
+| 6 | `POST` | `/api/auth/logout` | `api/auth/[action].js` | **Terimplementasi** | Cookie `warismu_rt` + Same-Origin | Maks 20 req / 15 menit per IP |
+| 7 | `POST` | `/api/auth/forgot-password` | `api/auth/[action].js` | **Terimplementasi** | Publik | Maks 1 req / 60 detik & 3 req / 15 menit per Email/IP |
+| 8 | `POST` | `/api/auth/reset-password` | `api/auth/[action].js` | **Terimplementasi** | Publik (Token) | Maks 5 req / 15 menit per IP |
 
 ---
 

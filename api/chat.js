@@ -81,35 +81,52 @@ function labelAhliWaris(nama) {
   return String(nama ?? 'Ahli waris').replaceAll('_', ' ')
 }
 
-function deteksiPertanyaanEdukasi(teks) {
-  const t = String(teks || '').toLowerCase()
-  const kataKasus = [
-    'meninggal',
-    'wafat',
-    'almarhum',
-    'almarhumah',
-    'hitung',
-    'simulasi',
-    'bagi waris',
-    'pembagian waris',
-    'dapet berapa',
-    'dapat berapa',
-    'bagiannya berapa',
-    'juta',
-    'miliar',
-  ]
-  const kataIstilahKhusus = [
+export function deteksiPertanyaanEdukasi(teks) {
+  const t = String(teks || '').toLowerCase().trim()
+  if (!t) return false
+
+  // Sinyal kuat bahwa pengguna sedang bertanya konsep / definisi / dalil secara eksplisit
+  const tanyaKonsepEksplisit = [
     'apa itu',
     'pengertian',
     'definisi',
     'apa yang dimaksud',
     'maksud dari',
     'perbedaan',
-    'anak angkat',
-    'kewajiban sebelum',
+    'apa arti',
+    'apa maksud',
+    'bagaimana hukum',
+    'apakah boleh',
     'rukun waris',
     'syarat waris',
+    'kewajiban sebelum',
+    'hikmah pembagian',
+  ]
+  const sinyalCeritaKasus = [
+    'meninggal',
+    'wafat',
+    'almarhum',
+    'almarhumah',
+    'meninggalkan',
+    'harta warisan',
+    'harta bersih',
+    'hitung waris',
+    'hitungkan',
+    'simulasi',
+    'bagi waris',
+    'dapet berapa',
+    'dapat berapa',
+    'bagiannya berapa',
+    'juta',
+    'miliar',
+    'milyar',
+    'rp ',
+    'rp.',
+  ]
+  const istilahFikih = [
+    'anak angkat',
     'dzawil furudh',
+    'ashabul furudh',
     'ashabah',
     'hijab',
     'mahjub',
@@ -120,18 +137,23 @@ function deteksiPertanyaanEdukasi(teks) {
     'munasakhat',
     'kalalah',
   ]
-  if (kataIstilahKhusus.some((k) => t.includes(k))) return true
-  if (kataKasus.some((k) => t.includes(k))) return false
+  const kataTanyaUmum = ['jelaskan', 'beda', 'mengapa', 'kenapa', 'bagaimana hukum', 'apakah boleh']
 
-  const kataKunci = [
-    'jelaskan',
-    'beda',
-    'mengapa',
-    'kenapa',
-    'apa arti',
-    'apa maksud',
-  ]
-  return kataKunci.some((k) => t.includes(k))
+  const adaTanyaKonsep = tanyaKonsepEksplisit.some((k) => t.includes(k))
+  const adaCeritaKasus = sinyalCeritaKasus.some((k) => t.includes(k))
+  const adaIstilahFikih = istilahFikih.some((k) => t.includes(k))
+  const adaKataTanyaUmum = kataTanyaUmum.some((k) => t.includes(k))
+
+  // Jika ada pertanyaan konsep eksplisit tanpa cerita pewaris/nominal (atau prefill "jelaskan rukun dan hikmah")
+  if (adaTanyaKonsep && !adaCeritaKasus) return true
+  if (t.includes('rukun dan hikmah') || (t.includes('jelaskan') && t.includes('hasil perhitungan'))) return true
+
+  // Jika pengguna menceritakan kasus nyata (meninggal/wafat/nominal harta), utamakan ekstraksi & kalkulasi Faraid
+  // meskipun cerita menyebut "anak angkat", "hijab", "aul", atau "radd".
+  if (adaCeritaKasus) return false
+
+  // Tanpa sinyal kasus nyata, istilah fikih atau kata tanya edukasi diarahkan ke Q&A
+  return adaIstilahFikih || adaKataTanyaUmum
 }
 
 function normalisasiEkstraksi(data = {}) {
@@ -160,7 +182,7 @@ function adaAhliWaris(ahliWaris = {}) {
 
 // Tirkah = harta bersih siap dibagi. Ini aritmetika harta, bukan faraid:
 // pisahkan harta bersama, kurangi hutang, lalu batasi wasiat maksimal 1/3.
-function hitungTirkah(data) {
+export function hitungTirkah(data) {
   const catatan = []
   const hartaTotal = Math.max(0, angka(data.harta_total))
   const hartaBersama = Math.max(0, Math.min(angka(data.harta_bersama), hartaTotal))
@@ -209,7 +231,17 @@ function petakanHasil(hasilHitung, data, tirkah, catatanTirkah = []) {
   })
 
   const catatan = [`Tirkah bersih: ${rupiah(tirkah)}.`]
-  for (const item of [...(data.asumsi ?? []), ...catatanTirkah]) {
+  const catatanKhususMesin = Array.isArray(hasilHitung.catatan_khusus) ? hasilHitung.catatan_khusus : []
+  const daftarTerhalang = Array.isArray(hasilHitung.ahli_waris_terhalang)
+    ? hasilHitung.ahli_waris_terhalang
+    : []
+  if (daftarTerhalang.length) {
+    const ringkasTerhalang = daftarTerhalang
+      .map((t) => `${labelAhliWaris(t.nama)} (${t.alasan})`)
+      .join('; ')
+    catatan.push(`Ahli waris terhalang (mahjub): ${ringkasTerhalang}.`)
+  }
+  for (const item of [...catatanKhususMesin, ...(data.asumsi ?? []), ...catatanTirkah]) {
     if (item && !catatan.includes(item)) catatan.push(item)
   }
 
@@ -281,161 +313,170 @@ function narasiFallback(hasil, data, tirkah, catatanTirkah = []) {
   ].join('\n')
 }
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Gunakan POST' })
+export function buatHandlerChat(deps = {}) {
+  const hitungFaraidFn = deps.hitungFaraid || hitungFaraid
+  const ekstrakDataFn = deps.ekstrakData || ekstrakData
+  const jawabQnAFn = deps.jawabQnA || jawabQnA
+  const jelaskanHasilFn = deps.jelaskanHasil || jelaskanHasil
 
-  const { pesan = '', riwayat = [] } = req.body ?? {}
-  const teksPesan = String(pesan ?? '').trim()
-  if (!teksPesan) return res.status(400).json({ error: 'pesan kosong' })
+  return async function handler(req, res) {
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Gunakan POST' })
 
-  const riwayatAman = Array.isArray(riwayat) ? riwayat.slice(-10) : []
+    const { pesan = '', riwayat = [] } = req.body ?? {}
+    const teksPesan = String(pesan ?? '').trim()
+    if (!teksPesan) return res.status(400).json({ error: 'pesan kosong' })
 
-  try {
-    // 0. Deteksi Intent Q&A Fikih (UC-11):
-    // Jika pesan terdeteksi sebagai pertanyaan edukasi ATAU sesi sudah selesai,
-    // panggil prompt Q&A khusus tanpa memaksa user memasukkan data waris baru.
-    const isEdukasi = deteksiPertanyaanEdukasi(teksPesan)
-    const isSelesai = Boolean(
-      req.body?.selesai === true ||
-      req.body?.sesi_selesai === true ||
-      riwayatAman.some((r) => r?.selesai === true || r?.hasil) ||
-      riwayatAman.some(
-        (r) =>
-          r?.peran === 'bot' &&
-          (r?.teks?.includes('Simulasi Pembagian Waris') ||
-            r?.teks?.includes('Perhitungan faraid') ||
-            r?.teks?.includes('Tirkah bersih')),
-      ),
-    )
+    const riwayatAman = Array.isArray(riwayat) ? riwayat.slice(-10) : []
 
-    if (isEdukasi || isSelesai) {
-      console.log(`[Chat] Menjalankan alur Q&A fikih (isEdukasi: ${isEdukasi}, isSelesai: ${isSelesai})`)
-      const qna = await jawabQnA(teksPesan, riwayatAman)
-      if (!qna.ok) {
-        console.error('[Chat] Q&A LLM gagal:', qna.code, qna.error)
-        return res
-          .status(200)
-          .json(mockQnAResponse(teksPesan, `${qna.code}: ${qna.error}`))
+    try {
+      // 0. Deteksi Intent Q&A Fikih (UC-11):
+      // Jika pesan terdeteksi sebagai pertanyaan edukasi ATAU sesi sudah selesai,
+      // panggil prompt Q&A khusus tanpa memaksa user memasukkan data waris baru.
+      const isEdukasi = deteksiPertanyaanEdukasi(teksPesan)
+      const isSelesai = Boolean(
+        req.body?.selesai === true ||
+        req.body?.sesi_selesai === true ||
+        riwayatAman.some((r) => r?.selesai === true || r?.hasil) ||
+        riwayatAman.some(
+          (r) =>
+            r?.peran === 'bot' &&
+            (r?.teks?.includes('Simulasi Pembagian Waris') ||
+              r?.teks?.includes('Perhitungan faraid') ||
+              r?.teks?.includes('Tirkah bersih')),
+        ),
+      )
+
+      if (isEdukasi || isSelesai) {
+        console.log(`[Chat] Menjalankan alur Q&A fikih (isEdukasi: ${isEdukasi}, isSelesai: ${isSelesai})`)
+        const qna = await jawabQnAFn(teksPesan, riwayatAman)
+        if (!qna.ok) {
+          console.error('[Chat] Q&A LLM gagal:', qna.code, qna.error)
+          return res
+            .status(200)
+            .json(mockQnAResponse(teksPesan, `${qna.code}: ${qna.error}`))
+        }
+
+        const dataQna = qna.data || {}
+        return res.status(200).json({
+          balas: dataQna.balas || 'Berikut penjelasan fikih terkait pertanyaan Anda.',
+          tanya_lanjutan: daftarTeks(dataQna.tanya_lanjutan, 3),
+          hasil: null,
+          sumber: dataQna.sumber || SUMBER_DEFAULT,
+          disclaimer: dataQna.disclaimer || DISCLAIMER_DEFAULT,
+          selesai: isSelesai,
+          dipakaiMock: false,
+          mode: 'qna',
+          penyedia: qna.provider,
+        })
       }
 
-      const dataQna = qna.data || {}
-      return res.status(200).json({
-        balas: dataQna.balas || 'Berikut penjelasan fikih terkait pertanyaan Anda.',
-        tanya_lanjutan: daftarTeks(dataQna.tanya_lanjutan, 3),
-        hasil: null,
-        sumber: dataQna.sumber || SUMBER_DEFAULT,
-        disclaimer: dataQna.disclaimer || DISCLAIMER_DEFAULT,
-        selesai: isSelesai,
-        dipakaiMock: false,
-        mode: 'qna',
-        penyedia: qna.provider,
-      })
-    }
+      // 1. Ekstraksi fakta oleh LLM (Gemini -> DeepSeek -> OpenRouter -> NVIDIA). Tidak ada perhitungan faraid di sini.
+      const ekstraksi = await ekstrakDataFn(teksPesan, riwayatAman)
+      if (!ekstraksi.ok) {
+        console.error('[Chat] Ekstraksi LLM gagal:', ekstraksi.code, ekstraksi.error)
+        return res
+          .status(200)
+          .json(mockResponse(teksPesan, `${ekstraksi.code}: ${ekstraksi.error}`))
+      }
 
-    // 1. Ekstraksi fakta oleh LLM (Gemini -> DeepSeek -> OpenAI -> NVIDIA). Tidak ada perhitungan faraid di sini.
-    const ekstraksi = await ekstrakData(teksPesan, riwayatAman)
-    if (!ekstraksi.ok) {
-      console.error('[Chat] Ekstraksi LLM gagal:', ekstraksi.code, ekstraksi.error)
+      const data = normalisasiEkstraksi(ekstraksi.data)
+      // Terlihat di log dev server: penyedia mana yang menjawab (tanpa kunci API).
+      console.log(`[Chat] ekstraksi via ${ekstraksi.provider} (${ekstraksi.model})`)
+
+      if (!data.data_cukup) {
+        return res.status(200).json(responsBelumCukup(data))
+      }
+
+      if (!adaAhliWaris(data.ahli_waris)) {
+        return res.status(200).json(
+          responsBelumCukup({
+            ...data,
+            tanya_lanjutan: ['Siapa saja ahli waris yang masih hidup?'],
+          }),
+        )
+      }
+
+      const tirkah = hitungTirkah(data)
+      if (tirkah.total <= 0) {
+        const hartaDiketahui = angka(data.harta_total) > 0
+        return res.status(200).json(
+          responsBelumCukup({
+            ...data,
+            balas: hartaDiketahui
+              ? 'Setelah dikurangi hutang dan wasiat, tidak ada harta bersih yang tersisa untuk dibagi. Mohon periksa kembali nilai harta, hutang, dan wasiat.'
+              : data.balas,
+            tanya_lanjutan: hartaDiketahui
+              ? ['Apakah nilai harta, hutang, dan wasiat sudah benar?']
+              : ['Berapa total harta bersih setelah hutang & wasiat?'],
+          }),
+        )
+      }
+
+      // 2. Kalkulasi deterministik oleh mesin Faraid terpadu.
+      const hitung = await hitungFaraidFn({
+        ahli_waris: data.ahli_waris,
+        total_harta: tirkah.total,
+      })
+
+      if (!hitung.ok) {
+        console.error('[Chat] Mesin hitung Faraid gagal:', hitung.code, hitung.error)
+        return res.status(200).json(responsMockFaraid(hitung.error))
+      }
+
+      const hasil = petakanHasil(hitung.data, data, tirkah.total, tirkah.catatan)
+
+      // 3. LLM hanya menyusun narasi dalil dari hasil hitung. Angka tidak diubah.
+      const penjelasan = await jelaskanHasilFn({
+        pesan: teksPesan,
+        riwayat: riwayatAman,
+        data,
+        hasilHitung: hitung.data,
+        tirkah: tirkah.total,
+        catatanTirkah: tirkah.catatan,
+      })
+
+      if (!penjelasan.ok) {
+        console.error('[Chat] Penjelasan LLM gagal:', penjelasan.code, penjelasan.error)
+      }
+
+      const narasi =
+        penjelasan.ok && typeof penjelasan.data.balas === 'string' && penjelasan.data.balas.trim()
+          ? penjelasan.data.balas.trim()
+          : narasiFallback(hasil, data, tirkah.total, tirkah.catatan)
+
+      if (penjelasan.ok && typeof penjelasan.data.catatan === 'string' && penjelasan.data.catatan.trim()) {
+        hasil.catatan = `${hasil.catatan} ${penjelasan.data.catatan.trim()}`.trim()
+      }
+
+      const sumber =
+        penjelasan.ok &&
+        typeof penjelasan.data.sumber === 'string' &&
+        penjelasan.data.sumber.trim()
+          ? penjelasan.data.sumber.trim()
+          : SUMBER_DEFAULT
+
+      return res.status(200).json({
+        balas: narasi,
+        tanya_lanjutan: penjelasan.ok ? daftarTeks(penjelasan.data.tanya_lanjutan, 3) : [],
+        hasil,
+        sumber,
+        disclaimer: DISCLAIMER_DEFAULT,
+        selesai: true,
+        dipakaiMock: false,
+        mode: 'hybrid',
+        penyedia: penjelasan.ok ? penjelasan.provider : null,
+        ...(penjelasan.ok
+          ? {}
+          : { catatanServer: `${penjelasan.code}: ${penjelasan.error}`, penjelasanMock: true }),
+      })
+    } catch (galat) {
+      // Jangan pernah menampilkan layar error ke user saat demo.
+      console.error('[Chat] Error tak terduga:', galat)
       return res
         .status(200)
-        .json(mockResponse(teksPesan, `${ekstraksi.code}: ${ekstraksi.error}`))
+        .json(mockResponse(teksPesan, `INTERNAL: ${galat?.message || galat}`))
     }
-
-    const data = normalisasiEkstraksi(ekstraksi.data)
-    // Terlihat di log dev server: penyedia mana yang menjawab (tanpa kunci API).
-    console.log(`[Chat] ekstraksi via ${ekstraksi.provider} (${ekstraksi.model})`)
-
-    if (!data.data_cukup) {
-      return res.status(200).json(responsBelumCukup(data))
-    }
-
-    if (!adaAhliWaris(data.ahli_waris)) {
-      return res.status(200).json(
-        responsBelumCukup({
-          ...data,
-          tanya_lanjutan: ['Siapa saja ahli waris yang masih hidup?'],
-        }),
-      )
-    }
-
-    const tirkah = hitungTirkah(data)
-    if (tirkah.total <= 0) {
-      const hartaDiketahui = angka(data.harta_total) > 0
-      return res.status(200).json(
-        responsBelumCukup({
-          ...data,
-          balas: hartaDiketahui
-            ? 'Setelah dikurangi hutang dan wasiat, tidak ada harta bersih yang tersisa untuk dibagi. Mohon periksa kembali nilai harta, hutang, dan wasiat.'
-            : data.balas,
-          tanya_lanjutan: hartaDiketahui
-            ? ['Apakah nilai harta, hutang, dan wasiat sudah benar?']
-            : ['Berapa total harta bersih setelah hutang & wasiat?'],
-        }),
-      )
-    }
-
-    // 2. Kalkulasi deterministik oleh Faraidh-API.
-    const hitung = await hitungFaraid({
-      ahli_waris: data.ahli_waris,
-      total_harta: tirkah.total,
-    })
-
-    if (!hitung.ok) {
-      console.error('[Chat] Faraidh-API gagal:', hitung.code, hitung.error)
-      return res.status(200).json(responsMockFaraid(hitung.error))
-    }
-
-    const hasil = petakanHasil(hitung.data, data, tirkah.total, tirkah.catatan)
-
-    // 3. LLM hanya menyusun narasi dalil dari hasil hitung. Angka tidak diubah.
-    const penjelasan = await jelaskanHasil({
-      pesan: teksPesan,
-      riwayat: riwayatAman,
-      data,
-      hasilHitung: hitung.data,
-      tirkah: tirkah.total,
-      catatanTirkah: tirkah.catatan,
-    })
-
-    if (!penjelasan.ok) {
-      console.error('[Chat] Penjelasan LLM gagal:', penjelasan.code, penjelasan.error)
-    }
-
-    const narasi =
-      penjelasan.ok && typeof penjelasan.data.balas === 'string' && penjelasan.data.balas.trim()
-        ? penjelasan.data.balas.trim()
-        : narasiFallback(hasil, data, tirkah.total, tirkah.catatan)
-
-    if (penjelasan.ok && typeof penjelasan.data.catatan === 'string' && penjelasan.data.catatan.trim()) {
-      hasil.catatan = `${hasil.catatan} ${penjelasan.data.catatan.trim()}`.trim()
-    }
-
-    const sumber =
-      penjelasan.ok &&
-      typeof penjelasan.data.sumber === 'string' &&
-      penjelasan.data.sumber.trim()
-        ? penjelasan.data.sumber.trim()
-        : SUMBER_DEFAULT
-
-    return res.status(200).json({
-      balas: narasi,
-      tanya_lanjutan: penjelasan.ok ? daftarTeks(penjelasan.data.tanya_lanjutan, 3) : [],
-      hasil,
-      sumber,
-      disclaimer: DISCLAIMER_DEFAULT,
-      selesai: true,
-      dipakaiMock: false,
-      mode: 'hybrid',
-      penyedia: penjelasan.ok ? penjelasan.provider : null,
-      ...(penjelasan.ok
-        ? {}
-        : { catatanServer: `${penjelasan.code}: ${penjelasan.error}`, penjelasanMock: true }),
-    })
-  } catch (galat) {
-    // Jangan pernah menampilkan layar error ke user saat demo.
-    console.error('[Chat] Error tak terduga:', galat)
-    return res
-      .status(200)
-      .json(mockResponse(teksPesan, `INTERNAL: ${galat?.message || galat}`))
   }
 }
+
+export default buatHandlerChat()

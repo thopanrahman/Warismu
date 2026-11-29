@@ -20,6 +20,8 @@ const statusSalin = ref(false)
 
 const ringkasan = computed(() => props.hasil.ringkasanHarta || {})
 const daftar = computed(() => props.hasil.daftarPenerima || [])
+const daftarTerhalang = computed(() => props.hasil.daftarTerhalang || [])
+const catatanKhusus = computed(() => props.hasil.catatanKhusus || [])
 const totalHartaBersih = computed(() => ringkasan.value.hartaBersih || 0)
 
 // Format teks salinan komprehensif untuk clipboard
@@ -160,8 +162,8 @@ function cetakLaporan() {
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-ink-600 pt-1 border-t border-forest-900/10">
         <div>Harta Kotor: <strong class="text-ink-800">{{ formatRupiah(ringkasan.hartaKotor) }}</strong></div>
-        <div v-if="ringkasan.hutang">Hutang: <strong class="text-danger-DEFAULT">-{{ formatRupiah(ringkasan.hutang) }}</strong></div>
-        <div v-if="ringkasan.biayaPengurusan">Pemakaman: <strong class="text-danger-DEFAULT">-{{ formatRupiah(ringkasan.biayaPengurusan) }}</strong></div>
+        <div v-if="ringkasan.hutang">Hutang: <strong class="text-danger">-{{ formatRupiah(ringkasan.hutang) }}</strong></div>
+        <div v-if="ringkasan.biayaPengurusan">Pemakaman: <strong class="text-danger">-{{ formatRupiah(ringkasan.biayaPengurusan) }}</strong></div>
         <div v-if="ringkasan.wasiatDijalankan">
           Wasiat (Maks 1/3): <strong class="text-forest-700">-{{ formatRupiah(ringkasan.wasiatDijalankan) }}</strong>
           <span v-if="ringkasan.wasiatDipotong" class="block text-[10px] text-dalil-600 font-semibold">*dibatasi 1/3 syariat</span>
@@ -232,7 +234,7 @@ function cetakLaporan() {
 
       <div
         v-for="(p, idx) in daftar"
-        :key="p.id"
+        :key="`${idx}-${p.id}`"
         class="rounded-xl border border-forest-900/10 p-4 transition-all duration-200 hover:border-forest-900/25 bg-canvas/60"
       >
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -291,6 +293,37 @@ function cetakLaporan() {
           </span>
         </div>
       </div>
+    </div>
+
+    <!-- Catatan Kasus Khusus Faraid (Aul, Radd, Gharrawain, Musytarakah) -->
+    <div
+      v-if="catatanKhusus.length"
+      class="mt-6 rounded-xl bg-forest-50 border border-forest-900/15 p-4 text-xs leading-relaxed text-forest-950 space-y-1.5"
+    >
+      <p class="font-bold flex items-center gap-1.5 text-forest-900">
+        <i class="fa-solid fa-scale-balanced text-forest-700"></i>
+        <span>Kaidah Khusus Diterapkan</span>
+      </p>
+      <p v-for="(cat, idx) in catatanKhusus" :key="idx" class="text-ink-700">
+        {{ cat }}
+      </p>
+    </div>
+
+    <!-- Daftar Ahli Waris Terhalang (Mahjub) -->
+    <div
+      v-if="daftarTerhalang.length"
+      class="mt-6 rounded-xl bg-canvas border border-forest-900/10 p-4 text-xs space-y-2"
+    >
+      <p class="font-bold text-ink-800 flex items-center gap-1.5">
+        <i class="fa-solid fa-shield-halved text-ink-500"></i>
+        <span>Ahli Waris Terhalang (Mahjub / Rp0)</span>
+      </p>
+      <ul class="space-y-1.5 text-ink-600">
+        <li v-for="t in daftarTerhalang" :key="t.id" class="flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2">
+          <strong class="text-ink-800 shrink-0">{{ t.label }} ({{ t.jumlahOrang }} orang):</strong>
+          <span>{{ t.alasan }}</span>
+        </li>
+      </ul>
     </div>
 
     <!-- Catatan Hukum / Disclaimer -->

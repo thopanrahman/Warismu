@@ -8,6 +8,9 @@ import PanduanDetailPage from '../pages/PanduanDetailPage.vue'
 import ContactPage from '../pages/ContactPage.vue'
 import RegisterPage from '../pages/RegisterPage.vue'
 import LoginPage from '../pages/LoginPage.vue'
+import VerifyEmailPage from '../pages/VerifyEmailPage.vue'
+import ForgotPasswordPage from '../pages/ForgotPasswordPage.vue'
+import ResetPasswordPage from '../pages/ResetPasswordPage.vue'
 
 // Hash History digunakan untuk kompatibilitas penuh static hosting & sub-folder
 const routes = [
@@ -26,6 +29,24 @@ const routes = [
   { path: '/kontak', name: 'kontak', component: ContactPage, meta: { title: 'Kontak' } },
   { path: '/daftar', name: 'daftar', component: RegisterPage, meta: { title: 'Daftar Akun' } },
   { path: '/masuk', name: 'masuk', component: LoginPage, meta: { title: 'Masuk' } },
+  {
+    path: '/verifikasi-email',
+    name: 'verifikasi-email',
+    component: VerifyEmailPage,
+    meta: { title: 'Verifikasi Email' },
+  },
+  {
+    path: '/lupa-password',
+    name: 'lupa-password',
+    component: ForgotPasswordPage,
+    meta: { title: 'Lupa Password' },
+  },
+  {
+    path: '/reset-password',
+    name: 'reset-password',
+    component: ResetPasswordPage,
+    meta: { title: 'Atur Ulang Password' },
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 

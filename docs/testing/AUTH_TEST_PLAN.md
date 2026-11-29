@@ -49,3 +49,22 @@ Pengujian White Box memverifikasi jalur kode internal (*branch coverage*), kript
 | **WB-AUTH-07** | Interceptor Auto-Refresh pada `panggilApi()` (`src/lib/akun.js`) | Cabang `if (res.status === 401 && !opsi._sudahRefresh)` di `src/lib/akun.js` | 1. Panggil `panggilApi('/api/riwayat')` dengan access token yang sudah expired<br>2. Mock `/api/auth/refresh` mengembalikan access token baru<br>3. Verifikasi request `/api/riwayat` diulangi tepat 1 kali | Request asli diulangi otomatis dengan header `Authorization: Bearer <NEW_TOKEN>` dan tidak terjadi *infinite loop* jika refresh juga mengembalikan `401`. |
 | **WB-AUTH-08** | Isolasi Data Riwayat Antar-Pengguna (`api/riwayat.js` — `NFR-18`) | Klausa `WHERE id = $1 AND user_id = $2` pada `GET`, `POST`, dan `DELETE /api/riwayat` | User A mencoba membaca (`GET ?id=UUID_B`) atau menimpa (`POST { id: UUID_B }`) sesi riwayat milik User B menggunakan JWT valid milik User A | `GET` mengembalikan `404 Sesi tidak ditemukan`; data milik User B di tabel `sessions` tidak berubah sedikit pun. |
 | **WB-AUTH-09** | Isolasi Tabel `sessions` (Riwayat Chat) dari `auth_sessions` (Sesi Login) | Pencabutan seluruh sesi login saat Reset Password (`UPDATE auth_sessions ...`) | Jalankan Reset Password untuk User A yang memiliki 3 riwayat konsultasi di tabel `sessions` dan 2 sesi perangkat di `auth_sessions` | Kedua baris di `auth_sessions` berubah menjadi `revoked_at IS NOT NULL`, sedangkan ke-3 baris riwayat konsultasi di tabel `sessions` **tetap utuh 100%**. |
+
+
+---
+
+## 3. Ringkasan Eksekusi Pengujian Otomatis Terkini (`npm test`)
+
+Seluruh suite pengujian kini dijalankan melalui `npm test` (`node --test tests/*.test.js`) dan terbagi menjadi 3 berkas uji:
+
+| Berkas Uji | Cakupan | Jumlah Test | Hasil |
+|---|---|---:|---|
+| `tests/faraid.golden.test.js` | Golden Test Dataset Faraid (TC-01 s/d TC-26): Ashabul Furudh, Ashabah, Hijab, Aul, Radd (dengan/tanpa pasangan), Gharrawain, Musytarakah, Tirkah, Validasi Input, Pembulatan, & Paritas 100% Backend-Frontend | 26 | **26 PASS / 0 FAIL** |
+| `tests/auth.test.js` | Siklus Autentikasi Dual-Token (BB-AUTH-01 s/d BB-AUTH-21), White Box Unit (WB-AUTH-01 s/d WB-AUTH-09), Atomisitas Transaksi Rollback (`WB-AUTH-05`), CSRF Same-Origin (`WB-AUTH-05c`), Proteksi 401 & Isolasi `/api/riwayat` & `/api/laporan`, Interceptor Auto-Refresh `panggilApi()` (`WB-AUTH-07`) | 10 | **10 PASS / 0 FAIL** |
+| `tests/ai-chat.test.js` | Deteksi Intent Q&A vs Cerita Kasus (`AI-01`), Fallback Multi-LLM Gemini → DeepSeek → OpenRouter (`AI-02`), Fail-Fast NVIDIA (`AI-03`), Key Guard OpenRouter/OpenAI (`AI-04`), Hybrid Deterministic Guardrail & Fallback Narasi (`AI-05`), Zero-Crash Mock Labeling (`AI-06`) | 6 | **6 PASS / 0 FAIL** |
+| **Total Otomatis** | | **42** | **42 PASS / 0 FAIL** |
+
+### Pengujian yang Berstatus `BLOCKED` (Memerlukan Lingkungan / Akses Eksternal)
+1. **Live Supabase Migration & End-to-End DB Test:** Eksekusi `001_auth_enhancement.sql` & `002_rls_and_indexes.sql` pada instance Supabase remote serta uji query live tidak dijalankan dari lingkungan terisolasi — wajib dijalankan manual oleh pemilik proyek di Supabase SQL Editor.
+2. **Live External LLM Provider Ping (Gemini / DeepSeek Zro / OpenRouter / NVIDIA):** Konektivitas jaringan ke API eksternal berstatus `BLOCKED` di lingkungan pengujian; telah diuji secara deterministik lewat *mock fetch* dan wajib di-smoke-test 1x via `npm run dev` sebelum demo.
+3. **Visual Browser / Responsive Click-Through Test (360px–1920px):** Verifikasi render visual nyata pada browser (Chrome/Mobile DevTools) dilakukan manual oleh pemilik proyek pasca-build (`dist/` telah terverifikasi bersih dengan class `.bg-danger` & `.text-danger` ter-compile).

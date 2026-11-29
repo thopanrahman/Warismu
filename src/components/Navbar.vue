@@ -18,8 +18,8 @@ watch(
   },
 )
 
-function keluar() {
-  keluarAkun()
+async function keluar() {
+  await keluarAkun()
   pengguna.value = null
   menuBuka.value = false
   router.push('/')
@@ -47,14 +47,24 @@ const tautan = [
   { path: '/kontak', label: 'Kontak' },
 ]
 
+function sinkronPengguna() {
+  pengguna.value = ambilPengguna()
+}
+
 function saatEscape(e) {
   if (e.key === 'Escape' && menuBuka.value) {
     menuBuka.value = false
   }
 }
 
-onMounted(() => window.addEventListener('keydown', saatEscape))
-onUnmounted(() => window.removeEventListener('keydown', saatEscape))
+onMounted(() => {
+  window.addEventListener('keydown', saatEscape)
+  window.addEventListener('warismu:auth-changed', sinkronPengguna)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', saatEscape)
+  window.removeEventListener('warismu:auth-changed', sinkronPengguna)
+})
 </script>
 
 <template>
@@ -108,7 +118,7 @@ onUnmounted(() => window.removeEventListener('keydown', saatEscape))
             </div>
             <button
               type="button"
-              class="px-3.5 py-2 rounded-xl text-xs font-bold text-ink-600 hover:text-danger-DEFAULT hover:bg-danger-soft transition-colors"
+              class="px-3.5 py-2 rounded-xl text-xs font-bold text-ink-600 hover:text-danger hover:bg-danger-soft transition-colors"
               title="Keluar dari akun"
               @click="keluar"
             >
@@ -146,7 +156,7 @@ onUnmounted(() => window.removeEventListener('keydown', saatEscape))
       <!-- Drawer Menu Mobile -->
       <div
         v-if="menuBuka"
-        class="lg:hidden px-4 pb-4 pt-2 border-t border-forest-900/10 space-y-2 animate-in fade-in duration-200"
+        class="lg:hidden px-4 pb-4 pt-2 border-t border-forest-900/10 space-y-2 transition-opacity duration-200"
       >
         <div class="grid gap-1">
           <RouterLink
@@ -180,7 +190,7 @@ onUnmounted(() => window.removeEventListener('keydown', saatEscape))
             </span>
             <button
               type="button"
-              class="px-3 py-1.5 rounded-lg text-xs font-bold text-danger-DEFAULT hover:bg-danger-soft"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold text-danger hover:bg-danger-soft"
               @click="keluar"
             >
               Keluar

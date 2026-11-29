@@ -468,7 +468,7 @@ async function hapusSemua() {
       <!-- State ERROR / Notifikasi Server -->
       <div
         v-if="galatApi"
-        class="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-danger-DEFAULT/30 bg-danger-soft px-4 py-2.5 text-xs font-bold text-danger-DEFAULT"
+        class="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-danger/30 bg-danger-soft px-4 py-2.5 text-xs font-bold text-danger"
         role="alert"
       >
         <i class="fa-solid fa-triangle-exclamation"></i>
@@ -476,7 +476,7 @@ async function hapusSemua() {
         <button
           v-if="teksGagal"
           type="button"
-          class="h-8 px-3.5 rounded-lg bg-danger-DEFAULT text-white font-bold hover:opacity-90 active:scale-95 transition-all"
+          class="h-8 px-3.5 rounded-lg bg-danger text-white font-bold hover:opacity-90 active:scale-95 transition-all"
           @click="cobaUlang"
         >
           <i class="fa-solid fa-rotate-right mr-1.5 text-xs"></i>Coba Lagi
@@ -604,7 +604,7 @@ async function hapusSemua() {
         @click.self="konfirmasiHapus = false"
       >
         <div class="modal-card bg-white rounded-2xl w-full max-w-md p-6 sm:p-8 shadow-float border border-forest-900/10">
-          <span class="w-12 h-12 rounded-xl bg-danger-soft text-danger-DEFAULT grid place-items-center text-xl mb-4">
+          <span class="w-12 h-12 rounded-xl bg-danger-soft text-danger grid place-items-center text-xl mb-4">
             <i class="fa-solid fa-trash-can"></i>
           </span>
           <h3 id="judul-hapus" class="font-display font-bold text-xl text-ink-900">
@@ -623,7 +623,7 @@ async function hapusSemua() {
             </button>
             <button
               type="button"
-              class="flex-1 py-2.5 rounded-xl bg-danger-DEFAULT text-white text-xs font-bold hover:bg-danger-dark shadow-subtle"
+              class="flex-1 py-2.5 rounded-xl bg-danger text-white text-xs font-bold hover:bg-danger-dark shadow-subtle"
               @click="hapusSemua"
             >
               Hapus Semua

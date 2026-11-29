@@ -39,14 +39,23 @@ function apiLokalDev() {
     }
   }
 
-  // '/api/chat' -> <root>/api/chat.js ; '/api/auth/register' -> .../auth/register.js
+  // '/api/chat' -> <root>/api/chat.js ; '/api/auth/verify-email' -> .../auth/[action].js
   function berkasHandler(url, akarApi) {
     const jalur = String(url || '').split('?')[0].replace(/\/+$/, '')
     if (!jalur.startsWith('/api/')) return null
-    const berkas = path.resolve(akarApi, '.' + jalur.slice('/api'.length) + '.js')
+    const relatif = '.' + jalur.slice('/api'.length)
+    const berkas = path.resolve(akarApi, relatif + '.js')
     // Cegah keluar dari folder api/ (mis. /api/../../.env.local)
     if (!berkas.startsWith(akarApi + path.sep)) return null
-    return fs.existsSync(berkas) ? berkas : null
+    if (fs.existsSync(berkas)) return berkas
+
+    // Dukungan dynamic route Vercel: mis. /api/auth/verify-email -> api/auth/[action].js
+    const dir = path.dirname(berkas)
+    if (dir.startsWith(akarApi) && fs.existsSync(dir)) {
+      const dinamis = path.join(dir, '[action].js')
+      if (fs.existsSync(dinamis)) return dinamis
+    }
+    return null
   }
 
   function muatModul(berkas) {

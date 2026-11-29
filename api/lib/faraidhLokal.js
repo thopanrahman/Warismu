@@ -1,38 +1,24 @@
 // ============================================================================
-// KREDIT / ATRIBUSI — WAJIB DIPERTAHANKAN
+// MESIN HITUNG FARAID DETERMINISTIK TERPADU — WARISMU (SINGLE SOURCE OF TRUTH)
 // ----------------------------------------------------------------------------
-// Algoritma pembagian waris di berkas ini BUKAN karya WarisMu. Seluruh logika
-// perhitungan diambil dari proyek open source:
+// Dipakai bersama oleh:
+//   - Backend Serverless (/api/chat -> api/lib/faraidh.js -> api/lib/faraidhLokal.js)
+//   - Frontend Kalkulator (/kalkulator -> src/lib/faraidhCalculator.js)
 //
-//   Faraidh-API oleh alamrumambi
-//   https://github.com/alamrumambi/Faraidh-API
-//   (branch master, commit terakhir 2021-04-13)
+// KREDIT / ATRIBUSI:
+// Struktur payload 23 ahli waris & model keluaran PenerimaWaris diadaptasi dari
+// proyek open source Faraidh-API oleh alamrumambi
+// (https://github.com/alamrumambi/Faraidh-API), kemudian diselaraskan dan
+// diperbaiki terhadap kaidah QS. An-Nisa: 11, 12, 176, KHI Buku II Pasal 171-193,
+// dan rujukan Fikih Faraidh (Dr. Khairuddin, M.Ag) untuk menyatukan perilaku
+// frontend dan backend (lihat docs/maintenance/FARAID_ENGINE_ALIGNMENT.md).
 //
-// Berkas sumber yang diadaptasi:
-//   - Models/solvingModel.js      -> kelas AhliWaris (logika pembagian)
-//   - Models/beneficiaryModel.js  -> kelas PenerimaWaris
-//   - helpers/dataIndex.js        -> dataIndex()
-//   - helpers/kpk.js              -> kpk()
-//
-// Repo aslinya tidak menyertakan berkas lisensi. Atribusi ini ditulis sebagai
-// bentuk penghargaan dan kejujuran akademik. Bila WarisMu dipublikasikan atau
-// dinilai secara formal, konfirmasikan lebih dulu ke pemilik repo atau
-// cantumkan sumbernya secara eksplisit di laporan.
+// Catatan Fikih:
+// - Kasus Kakek + Saudara mengikuti pendapat Hanafi / Abu Bakar (Kakek menghalangi
+//   saudara) untuk determinisme konsisten.
+// - Kasus khusus seperti Musytarakah, Munasakhat, dan Khuntsa/Janin diberi catatan
+//   edukatif untuk validasi ulama / ahli faraid / Pengadilan Agama.
 // ============================================================================
-//
-// Mesin hitung lokal: dipakai sebagai pengganti instance Faraidh-API daring,
-// karena endpoint publik bawaan repo (Heroku) sudah mati.
-//
-// Perubahan dari sumber asli (tidak mengubah hasil pembagian):
-//   1. Diubah ke ESM dan console.log dibuang.
-//   2. haveDaughterAndGrand(): pencatat KPK untuk cucu perempuan memakai
-//      penyebut cucu perempuan (cP). Sumber asli memakai aP sehingga melempar
-//      TypeError saat kasus hanya punya cucu perempuan tanpa anak perempuan.
-//   3. Penerima tanpa jumlah orang (dzawil arhaam) memakai 1 agar
-//      dana_per_orang tidak NaN.
-//
-// Kontrak masuk: { ahli_waris: { ...23 field... }, total_harta: number }
-// Kontrak keluar: array penerima_waris seperti Faraidh-API.
 
 class PenerimaWaris {
   constructor(nama, bagianHukumWaris, jumlahOrang) {
@@ -41,12 +27,14 @@ class PenerimaWaris {
     this.jumlah_orang = jumlahOrang
     this.bagian_terhitung = ''
     this.dana_didapat = 0
-    this.dana_per_orang = jumlahOrang ? this.dana_didapat / jumlahOrang : 0
+    this.dana_per_orang = 0
   }
 
   updateFunds(nilai) {
-    this.dana_didapat = Number(nilai.toFixed(2))
-    this.dana_per_orang = Number((nilai / this.jumlah_orang).toFixed(2))
+    const bersih = Number.isFinite(nilai) ? Math.max(0, nilai) : 0
+    const orang = Math.max(1, Number(this.jumlah_orang) || 1)
+    this.dana_didapat = Number(bersih.toFixed(2))
+    this.dana_per_orang = Number((bersih / orang).toFixed(2))
   }
 
   updateCountPart(nilai) {
@@ -54,1028 +42,637 @@ class PenerimaWaris {
   }
 }
 
-// Cari indeks elemen pertama yang nilai `param`-nya termasuk `daftarNilai`.
-function dataIndex(daftarNilai, param, arr) {
-  let hasil = -1
-  for (let i in arr) {
-    for (let j in daftarNilai) {
-      if (arr[i][param] === daftarNilai[j]) {
-        hasil = +i
-        break
-      }
-    }
-    if (hasil !== -1) break
+function fpb(a, b) {
+  let x = Math.abs(Math.round(a))
+  let y = Math.abs(Math.round(b))
+  while (y !== 0) {
+    const t = y
+    y = x % y
+    x = t
   }
-  return hasil
+  return x || 1
 }
 
-// Kelipatan persekutuan terkecil, dihitung dengan cara yang sama seperti sumber
-// asli: naikkan `hitung` sampai habis dibagi semua penyebut DAN habis membagi
-// perkalian penyebut (pembilangSementara).
-function kpk(daftarPenyebut, pembilangSementara) {
-  daftarPenyebut.sort((a, b) => b - a)
-  let hitung = daftarPenyebut[0]
-  let selesai = false
-  while (selesai === false) {
-    selesai = true
-    if (pembilangSementara % hitung === 0) {
-      for (const i in daftarPenyebut) {
-        if (hitung % daftarPenyebut[i] !== 0) {
-          selesai = false
-          hitung++
+function kpkDua(a, b) {
+  if (!a || !b) return Math.max(a || 0, b || 0) || 1
+  return Math.abs(a * b) / fpb(a, b)
+}
+
+function kpkDaftar(daftarPenyebut) {
+  if (!daftarPenyebut.length) return 1
+  return daftarPenyebut.reduce((acc, val) => kpkDua(acc, val), 1)
+}
+
+function sederhanakanPecahan(pembilang, penyebut) {
+  const p = Math.round(pembilang)
+  const q = Math.round(penyebut)
+  if (!q) return `${p}/1`
+  const g = fpb(p, q)
+  return `${p / g}/${q / g}`
+}
+
+function bilanganCacah(nilai, maks = 100) {
+  const n = Math.floor(Number(nilai) || 0)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.min(n, maks)
+}
+
+function normalisasiDataAhliWaris(raw = {}) {
+  return {
+    anak_laki_laki: bilanganCacah(raw.anak_laki_laki),
+    cucu_laki_laki: bilanganCacah(raw.cucu_laki_laki),
+    anak_perempuan: bilanganCacah(raw.anak_perempuan),
+    cucu_perempuan: bilanganCacah(raw.cucu_perempuan),
+    ayah: bilanganCacah(raw.ayah, 1),
+    kakek: bilanganCacah(raw.kakek, 1),
+    saudara_saudari_tiri_seibu: bilanganCacah(raw.saudara_saudari_tiri_seibu),
+    saudara_kandung: bilanganCacah(raw.saudara_kandung),
+    saudara_tiri_seayah: bilanganCacah(raw.saudara_tiri_seayah),
+    anak_laki_laki_saudara_kandung: bilanganCacah(raw.anak_laki_laki_saudara_kandung),
+    anak_laki_laki_saudara_tiri_seayah: bilanganCacah(raw.anak_laki_laki_saudara_tiri_seayah),
+    saudara_kandung_ayah: bilanganCacah(raw.saudara_kandung_ayah),
+    saudara_tiri_seayah_ayah: bilanganCacah(raw.saudara_tiri_seayah_ayah),
+    anak_laki_laki_saudara_kandung_ayah: bilanganCacah(raw.anak_laki_laki_saudara_kandung_ayah),
+    anak_laki_laki_saudara_tiri_seayah_ayah: bilanganCacah(raw.anak_laki_laki_saudara_tiri_seayah_ayah),
+    saudari_kandung: bilanganCacah(raw.saudari_kandung),
+    saudari_seayah: bilanganCacah(raw.saudari_seayah),
+    ibu: bilanganCacah(raw.ibu, 1),
+    nenek: bilanganCacah(raw.nenek, 1),
+    ibu_kakek: bilanganCacah(raw.ibu_kakek, 1),
+    suami: bilanganCacah(raw.suami, 1),
+    istri: bilanganCacah(raw.istri, 4),
+    pria_wanita_yang_memerdekakan_budak: bilanganCacah(raw.pria_wanita_yang_memerdekakan_budak),
+  }
+}
+
+const KANDIDAT_ASHABAH_JAUH = [
+  'anak_laki_laki_saudara_kandung',
+  'anak_laki_laki_saudara_tiri_seayah',
+  'saudara_kandung_ayah',
+  'saudara_tiri_seayah_ayah',
+  'anak_laki_laki_saudara_kandung_ayah',
+  'anak_laki_laki_saudara_tiri_seayah_ayah',
+  'pria_wanita_yang_memerdekakan_budak',
+]
+
+function deteksiTerhalang(d, penerimaAktif, infoTambahan = {}) {
+  const dapat = new Set(penerimaAktif.map((p) => p.nama))
+  const terhalang = []
+
+  const catatJikaTerhalang = (nama, alasan) => {
+    if (d[nama] > 0 && !dapat.has(nama)) {
+      terhalang.push({ nama, jumlah_orang: d[nama], alasan })
+    }
+  }
+
+  catatJikaTerhalang('cucu_laki_laki', 'Terhalang (mahjub) oleh anak laki-laki kandung.')
+  catatJikaTerhalang(
+    'cucu_perempuan',
+    d.anak_laki_laki > 0
+      ? 'Terhalang (mahjub) oleh anak laki-laki kandung.'
+      : 'Terhalang karena dua anak perempuan atau lebih telah mengambil jatah penuh 2/3 dan tidak ada cucu laki-laki.',
+  )
+  catatJikaTerhalang('kakek', 'Terhalang (mahjub) oleh ayah kandung.')
+  catatJikaTerhalang('nenek', 'Terhalang (mahjub) oleh ibu kandung.')
+  catatJikaTerhalang(
+    'ibu_kakek',
+    d.ibu > 0 ? 'Terhalang (mahjub) oleh ibu kandung.' : 'Terhalang (mahjub) oleh ayah kandung.',
+  )
+
+  const penghalangSaudaraSeibu =
+    d.anak_laki_laki || d.anak_perempuan || d.cucu_laki_laki || d.cucu_perempuan
+      ? 'Terhalang (mahjub) oleh keturunan pewaris (anak/cucu).'
+      : d.ayah > 0
+        ? 'Terhalang (mahjub) oleh ayah kandung.'
+        : 'Terhalang (mahjub) oleh kakek dari pihak ayah.'
+  catatJikaTerhalang('saudara_saudari_tiri_seibu', penghalangSaudaraSeibu)
+
+  const penghalangSdrKandung =
+    d.anak_laki_laki > 0
+      ? 'Terhalang (mahjub) oleh anak laki-laki kandung.'
+      : d.cucu_laki_laki > 0
+        ? 'Terhalang (mahjub) oleh cucu laki-laki.'
+        : d.ayah > 0
+          ? 'Terhalang (mahjub) oleh ayah kandung.'
+          : d.kakek > 0
+            ? 'Terhalang (mahjub) oleh kakek (kaidah deterministik Hanafi/Abu Bakar; kasus kakek bersama saudara disarankan ditinjau ahli faraid).'
+            : infoTambahan.musytarakah
+              ? 'Tidak memperoleh sisa karena harta telah habis oleh Ashabul Furudh (kasus khusus Musytarakah — konsultasikan ke ahli faraid/PA).'
+              : 'Tidak memperoleh sisa karena harta telah habis dibagi kepada Ashabul Furudh.'
+  catatJikaTerhalang('saudara_kandung', penghalangSdrKandung)
+  catatJikaTerhalang('saudari_kandung', penghalangSdrKandung)
+
+  const penghalangSdrSeayah =
+    d.anak_laki_laki > 0 || d.cucu_laki_laki > 0 || d.ayah > 0 || d.kakek > 0
+      ? penghalangSdrKandung
+      : d.saudara_kandung > 0
+        ? 'Terhalang (mahjub) oleh saudara laki-laki kandung.'
+        : infoTambahan.saudariKandungMaalGhair
+          ? 'Terhalang (mahjub) oleh saudari kandung yang menjadi Ashabah Ma’al Ghair.'
+          : d.saudari_kandung >= 2 && d.saudara_tiri_seayah === 0
+            ? 'Terhalang karena dua saudari kandung atau lebih telah mengambil jatah 2/3 dan tidak ada saudara laki-laki seayah.'
+            : 'Tidak memperoleh sisa karena harta telah habis dibagi kepada Ashabul Furudh.'
+  catatJikaTerhalang('saudara_tiri_seayah', penghalangSdrSeayah)
+  catatJikaTerhalang('saudari_seayah', penghalangSdrSeayah)
+
+  for (const nama of KANDIDAT_ASHABAH_JAUH) {
+    catatJikaTerhalang(nama, 'Terhalang (mahjub) oleh ahli waris Ashabah yang lebih dekat derajat nasabnya atau sisa harta telah habis.')
+  }
+
+  return terhalang
+}
+
+class SolverFaraidTerpadu {
+  constructor(rawData, totalHarta) {
+    this.data = normalisasiDataAhliWaris(rawData)
+    this.dana = Number.isFinite(Number(totalHarta)) ? Math.max(0, Number(totalHarta)) : 0
+    this.beneficiaries = []
+    this.ashabah = []
+    this.ashabahMaaFurudh = null // 'ayah' | 'kakek' (menerima 1/6 + sisa bila ada)
+    this.saudariKandungMaalGhair = false
+    this.saudariSeayahMaalGhair = false
+    this.kasusKhusus = 'normal' // 'normal' | 'gharrawain' | 'aul' | 'radd' | 'dzawil_arham' | 'musytarakah'
+    this.catatanKhusus = []
+    this.asalMasalah = 1
+    this.asalMasalahAkhir = 1
+  }
+
+  selesaikan() {
+    const d = this.data
+    if (d.suami > 0 && d.istri > 0) {
+      throw new Error('Input ahli waris tidak valid: suami dan istri tidak dapat ada bersamaan.')
+    }
+
+    const adaAnakLk = d.anak_laki_laki > 0
+    const adaAnakPr = d.anak_perempuan > 0
+    const adaCucuLk = d.cucu_laki_laki > 0
+    const adaCucuPr = d.cucu_perempuan > 0
+    const adaKeturunanLk = adaAnakLk || adaCucuLk
+    const adaKeturunanPr = adaAnakPr || adaCucuPr
+    const adaKeturunan = adaKeturunanLk || adaKeturunanPr
+    const adaAyah = d.ayah > 0
+    const adaKakek = d.kakek > 0
+    const adaIbu = d.ibu > 0
+    const totalSaudara =
+      d.saudara_kandung +
+      d.saudari_kandung +
+      d.saudara_tiri_seayah +
+      d.saudari_seayah +
+      d.saudara_saudari_tiri_seibu
+
+    // -----------------------------------------------------------------------
+    // 1. KASUS KHUSUS GHARRAWAIN / UMARIYATAIN
+    //    Pasangan (Suami/Istri) + Ibu + Ayah, tanpa keturunan & saudara < 2.
+    //    Ibu mendapat 1/3 dari SISA setelah pasangan, Ayah mengambil sisa.
+    // -----------------------------------------------------------------------
+    if ((d.suami > 0 || d.istri > 0) && adaIbu && adaAyah && !adaKeturunan && totalSaudara < 2) {
+      this.kasusKhusus = 'gharrawain'
+      this.catatanKhusus.push(
+        'Kasus Gharrawain (Umariyatain): Ibu menerima 1/3 dari sisa setelah bagian pasangan agar bagian Ayah tetap 2 kali bagian Ibu.',
+      )
+
+      if (d.suami > 0) {
+        this.asalMasalah = 6
+        this.asalMasalahAkhir = 6
+        const pSuami = new PenerimaWaris('suami', '1/2', 1)
+        pSuami.updateCountPart('3/6')
+        pSuami.updateFunds((this.dana * 3) / 6)
+
+        const pIbu = new PenerimaWaris('ibu', '1/3 sisa (Gharrawain)', 1)
+        pIbu.updateCountPart('1/6')
+        pIbu.updateFunds((this.dana * 1) / 6)
+
+        const pAyah = new PenerimaWaris('ayah', 'Sisa (Ashabah)', 1)
+        pAyah.updateCountPart('2/6')
+        pAyah.updateFunds((this.dana * 2) / 6)
+
+        this.beneficiaries.push(pSuami, pIbu, pAyah)
+      } else {
+        this.asalMasalah = 4
+        this.asalMasalahAkhir = 4
+        const pIstri = new PenerimaWaris('istri', '1/4', d.istri)
+        pIstri.updateCountPart('1/4')
+        pIstri.updateFunds((this.dana * 1) / 4)
+
+        const pIbu = new PenerimaWaris('ibu', '1/3 sisa (Gharrawain)', 1)
+        pIbu.updateCountPart('1/4')
+        pIbu.updateFunds((this.dana * 1) / 4)
+
+        const pAyah = new PenerimaWaris('ayah', 'Sisa (Ashabah)', 1)
+        pAyah.updateCountPart('2/4')
+        pAyah.updateFunds((this.dana * 2) / 4)
+
+        this.beneficiaries.push(pIstri, pIbu, pAyah)
+      }
+
+      return this.bangunKeluaran()
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. PENENTUAN ASHABUL FURUDH & ASHABAH
+    // -----------------------------------------------------------------------
+
+    // 2a. Pasangan
+    if (d.suami > 0) {
+      this.beneficiaries.push(new PenerimaWaris('suami', adaKeturunan ? '1/4' : '1/2', 1))
+    } else if (d.istri > 0) {
+      this.beneficiaries.push(new PenerimaWaris('istri', adaKeturunan ? '1/8' : '1/4', d.istri))
+    }
+
+    // 2b. Ayah
+    if (adaAyah) {
+      if (adaKeturunanLk) {
+        this.beneficiaries.push(new PenerimaWaris('ayah', '1/6', 1))
+      } else if (adaKeturunanPr) {
+        this.beneficiaries.push(new PenerimaWaris('ayah', '1/6', 1))
+        this.ashabahMaaFurudh = 'ayah'
+      } else {
+        this.ashabah.push('ayah')
+      }
+    }
+
+    // 2c. Ibu
+    if (adaIbu) {
+      const porsiIbu = adaKeturunan || totalSaudara >= 2 ? '1/6' : '1/3'
+      this.beneficiaries.push(new PenerimaWaris('ibu', porsiIbu, 1))
+    }
+
+    // 2d. Anak & Cucu
+    if (adaAnakLk) {
+      if (adaAnakPr) {
+        this.ashabah.push('anak_laki_laki', 'anak_perempuan')
+      } else {
+        this.ashabah.push('anak_laki_laki')
+      }
+    } else {
+      if (d.anak_perempuan === 1) {
+        this.beneficiaries.push(new PenerimaWaris('anak_perempuan', '1/2', 1))
+      } else if (d.anak_perempuan >= 2) {
+        this.beneficiaries.push(new PenerimaWaris('anak_perempuan', '2/3', d.anak_perempuan))
+      }
+
+      if (adaCucuLk) {
+        // Cucu laki-laki menarik cucu perempuan menjadi Ashabah Bil Ghair
+        // sekalipun ada 2+ anak perempuan (Al-Akh al-Mubarak).
+        if (adaCucuPr) {
+          this.ashabah.push('cucu_laki_laki', 'cucu_perempuan')
+        } else {
+          this.ashabah.push('cucu_laki_laki')
+        }
+      } else if (adaCucuPr) {
+        if (d.anak_perempuan === 0) {
+          this.beneficiaries.push(
+            new PenerimaWaris('cucu_perempuan', d.cucu_perempuan === 1 ? '1/2' : '2/3', d.cucu_perempuan),
+          )
+        } else if (d.anak_perempuan === 1) {
+          this.beneficiaries.push(new PenerimaWaris('cucu_perempuan', '1/6', d.cucu_perempuan))
+        }
+      }
+    }
+
+    // 2e. Kakek (jika tidak ada Ayah)
+    if (!adaAyah && adaKakek) {
+      if (adaKeturunanLk) {
+        this.beneficiaries.push(new PenerimaWaris('kakek', '1/6', 1))
+      } else if (adaKeturunanPr) {
+        this.beneficiaries.push(new PenerimaWaris('kakek', '1/6', 1))
+        this.ashabahMaaFurudh = 'kakek'
+      } else {
+        this.ashabah.push('kakek')
+      }
+    }
+
+    // 2f. Nenek pihak Ibu & Nenek pihak Ayah (jika tidak ada Ibu; Ayah menghalangi ibu_kakek)
+    if (!adaIbu) {
+      const nenekIbuBerhak = d.nenek > 0
+      const nenekAyahBerhak = d.ibu_kakek > 0 && !adaAyah
+      if (nenekIbuBerhak && nenekAyahBerhak) {
+        this.beneficiaries.push(new PenerimaWaris('nenek', '1/12', 1))
+        this.beneficiaries.push(new PenerimaWaris('ibu_kakek', '1/12', 1))
+      } else if (nenekIbuBerhak) {
+        this.beneficiaries.push(new PenerimaWaris('nenek', '1/6', 1))
+      } else if (nenekAyahBerhak) {
+        this.beneficiaries.push(new PenerimaWaris('ibu_kakek', '1/6', 1))
+      }
+    }
+
+    // 2g. Saudara/i Kandung (jika tidak ada keturunan laki-laki, ayah, atau kakek)
+    const bebasPenghalangSaudara = !adaKeturunanLk && !adaAyah && !adaKakek
+    if (bebasPenghalangSaudara) {
+      if (d.saudara_kandung > 0) {
+        if (d.saudari_kandung > 0) {
+          this.ashabah.push('saudara_kandung', 'saudari_kandung')
+        } else {
+          this.ashabah.push('saudara_kandung')
+        }
+      } else if (d.saudari_kandung > 0) {
+        if (adaKeturunanPr) {
+          this.ashabah.push('saudari_kandung')
+          this.saudariKandungMaalGhair = true
+        } else {
+          this.beneficiaries.push(
+            new PenerimaWaris('saudari_kandung', d.saudari_kandung === 1 ? '1/2' : '2/3', d.saudari_kandung),
+          )
+        }
+      }
+    }
+
+    // 2h. Saudara/i Seayah (terhalang oleh keturunan lk, ayah, kakek, saudara kandung, atau saudari kandung ma'al ghair)
+    if (bebasPenghalangSaudara && d.saudara_kandung === 0 && !this.saudariKandungMaalGhair) {
+      if (d.saudara_tiri_seayah > 0) {
+        if (d.saudari_seayah > 0) {
+          this.ashabah.push('saudara_tiri_seayah', 'saudari_seayah')
+        } else {
+          this.ashabah.push('saudara_tiri_seayah')
+        }
+      } else if (d.saudari_seayah > 0) {
+        if (adaKeturunanPr) {
+          if (d.saudari_kandung === 0) {
+            this.ashabah.push('saudari_seayah')
+            this.saudariSeayahMaalGhair = true
+          }
+        } else if (d.saudari_kandung === 0) {
+          this.beneficiaries.push(
+            new PenerimaWaris('saudari_seayah', d.saudari_seayah === 1 ? '1/2' : '2/3', d.saudari_seayah),
+          )
+        } else if (d.saudari_kandung === 1) {
+          this.beneficiaries.push(new PenerimaWaris('saudari_seayah', '1/6', d.saudari_seayah))
+        }
+      }
+    }
+
+    // 2i. Saudara/i Seibu (Kalalah: tidak ada keturunan, ayah, atau kakek)
+    if (!adaKeturunan && !adaAyah && !adaKakek && d.saudara_saudari_tiri_seibu > 0) {
+      this.beneficiaries.push(
+        new PenerimaWaris(
+          'saudara_saudari_tiri_seibu',
+          d.saudara_saudari_tiri_seibu === 1 ? '1/6' : '1/3',
+          d.saudara_saudari_tiri_seibu,
+        ),
+      )
+    }
+
+    // 2j. Ashabah kerabat lebih jauh (hanya bila belum ada ashabah utama & tidak diblokir)
+    if (
+      this.ashabah.length === 0 &&
+      !this.ashabahMaaFurudh &&
+      bebasPenghalangSaudara &&
+      d.saudara_kandung === 0 &&
+      d.saudara_tiri_seayah === 0 &&
+      !this.saudariKandungMaalGhair &&
+      !this.saudariSeayahMaalGhair
+    ) {
+      for (const kandidat of KANDIDAT_ASHABAH_JAUH) {
+        if (d[kandidat] > 0) {
+          this.ashabah.push(kandidat)
           break
         }
       }
-    } else {
-      selesai = false
-      hitung++
     }
-  }
-  return hitung
-}
 
-// Jumlah orang untuk penerima yang tidak punya field jumlah (dzawil arham).
-function jumlahAtauSatu(nilai) {
-  const n = Number(nilai)
-  return Number.isFinite(n) && n > 0 ? n : 1
-}
-
-class AhliWaris {
-  // =============================== PEMBAGIAN UTAMA ===============================
-  static solving(body) {
-    const {
-      anak_laki_laki,
-      cucu_laki_laki,
-      anak_perempuan,
-      cucu_perempuan,
-      ayah,
-      kakek,
-      saudara_saudari_tiri_seibu,
-      saudara_kandung,
-      saudara_tiri_seayah,
-      anak_laki_laki_saudara_kandung,
-      anak_laki_laki_saudara_tiri_seayah,
-      saudara_kandung_ayah,
-      saudara_tiri_seayah_ayah,
-      anak_laki_laki_saudara_kandung_ayah,
-      anak_laki_laki_saudara_tiri_seayah_ayah,
-      saudari_kandung,
-      saudari_seayah,
-      ibu,
-      nenek,
-      ibu_kakek,
-      suami,
-      istri,
-      pria_wanita_yang_memerdekakan_budak,
-    } = body.ahli_waris
-
-    // Ada anak laki-laki
-    if (anak_laki_laki > 0) {
-      return this.haveSon(
-        { anak_laki_laki, anak_perempuan, ayah, kakek, suami, istri, ibu, nenek, ibu_kakek },
-        body.total_harta,
+    // -----------------------------------------------------------------------
+    // 3. RESOLUSI DISTRIBUSI (DZAWIL ARHAM / AUL / RADD / NORMAL + ASHABAH)
+    // -----------------------------------------------------------------------
+    if (this.beneficiaries.length === 0 && this.ashabah.length === 0) {
+      this.kasusKhusus = 'dzawil_arham'
+      this.catatanKhusus.push(
+        'Tidak terdapat ahli waris Ashabul Furudh maupun Ashabah; harta diarahkan kepada Dzawil Arham / Baitul Mal.',
       )
+      const dz = new PenerimaWaris('dzawil_arhaam', '1/1', 1)
+      dz.updateCountPart('1/1')
+      dz.updateFunds(this.dana)
+      this.beneficiaries.push(dz)
+      return this.bangunKeluaran()
     }
 
-    // Ada cucu laki-laki
-    if (cucu_laki_laki > 0) {
-      return this.haveGrandSon(
-        { cucu_laki_laki, anak_perempuan, cucu_perempuan, ayah, kakek, suami, istri, ibu, nenek, ibu_kakek },
-        body.total_harta,
+    if (this.beneficiaries.length === 0 && this.ashabah.length > 0) {
+      this.asalMasalah = 1
+      this.asalMasalahAkhir = 1
+      this.distribusiAshabah(this.dana, 1, 1)
+      return this.bangunKeluaran()
+    }
+
+    // Hitung KPK penyebut seluruh Ashabul Furudh
+    const penyebut = this.beneficiaries.map((b) => Number(b.bagian_hukum_waris.split('/')[1]))
+    const am = kpkDaftar(penyebut)
+    this.asalMasalah = am
+    this.asalMasalahAkhir = am
+
+    const sahamList = this.beneficiaries.map((b) => {
+      const [num, den] = b.bagian_hukum_waris.split('/').map(Number)
+      return (am / den) * num
+    })
+    const totalSaham = sahamList.reduce((sum, s) => sum + s, 0)
+
+    // 3a. KASUS AUL (totalSaham > am) — berlaku mutlak sekalipun ada ashabah / ayah 1/6+sisa
+    if (totalSaham > am) {
+      this.kasusKhusus = 'aul'
+      this.asalMasalahAkhir = totalSaham
+      this.catatanKhusus.push(
+        `Kasus Aul (KHI Pasal 192): total bagian Ashabul Furudh (${totalSaham}/${am}) melebihi 100%, sehingga penyebut dinaikkan dari ${am} menjadi ${totalSaham} secara proporsional.`,
       )
+      this.beneficiaries.forEach((b, idx) => {
+        const saham = sahamList[idx]
+        b.updateCountPart(`${saham}/${totalSaham} (Aul)`)
+        b.updateFunds((this.dana * saham) / totalSaham)
+      })
+      return this.bangunKeluaran()
     }
 
-    // Ada anak perempuan atau cucu perempuan
-    if (anak_perempuan > 0 || cucu_perempuan > 0) {
-      return this.haveDaughterAndGrand(
-        {
-          anak_perempuan,
-          cucu_perempuan,
-          ayah,
-          kakek,
-          suami,
-          istri,
-          ibu,
-          nenek,
-          ibu_kakek,
-          saudara_kandung,
-          saudari_kandung,
-          saudara_tiri_seayah,
-          saudari_seayah,
-          anak_laki_laki_saudara_kandung,
-          anak_laki_laki_saudara_tiri_seayah,
-          saudara_kandung_ayah,
-          saudara_tiri_seayah_ayah,
-          anak_laki_laki_saudara_kandung_ayah,
-          anak_laki_laki_saudara_tiri_seayah_ayah,
-        },
-        body.total_harta,
-      )
-    }
-
-    // Ada ayah atau kakek
-    if (ayah > 0 || kakek > 0) {
-      return this.haveFatherAndGrand(
-        { ayah, kakek, ibu, nenek, ibu_kakek, suami, istri },
-        body.total_harta,
-      )
-    }
-
-    // Ada saudara kandung atau saudara seayah
-    if (saudara_kandung > 0 || saudara_tiri_seayah > 0) {
-      return this.haveSiblings(
-        {
-          saudara_saudari_tiri_seibu,
-          saudara_kandung,
-          saudari_kandung,
-          saudara_tiri_seayah,
-          saudari_seayah,
-          suami,
-          istri,
-          ibu,
-          nenek,
-          ibu_kakek,
-        },
-        body.total_harta,
-      )
-    }
-
-    // Ahli waris lainnya
-    return this.haveAnother(
-      {
-        anak_laki_laki_saudara_kandung,
-        anak_laki_laki_saudara_tiri_seayah,
-        saudara_kandung_ayah,
-        saudara_tiri_seayah_ayah,
-        anak_laki_laki_saudara_kandung_ayah,
-        anak_laki_laki_saudara_tiri_seayah_ayah,
-        saudari_kandung,
-        saudari_seayah,
-        suami,
-        istri,
-        ibu,
-        nenek,
-        ibu_kakek,
-        saudara_saudari_tiri_seibu,
-        pria_wanita_yang_memerdekakan_budak,
-      },
-      body.total_harta,
-    )
-  }
-
-  // =======================================
-  //        JIKA PUNYA ANAK LAKI-LAKI
-  // =======================================
-  static haveSon(body, funds) {
-    const { anak_laki_laki, anak_perempuan, ayah, kakek, suami, istri, ibu, nenek, ibu_kakek } = body
-    const result = []
-
-    if (ayah > 0) result.push(new PenerimaWaris('ayah', '1/6', 1))
-    else if (kakek > 0) result.push(new PenerimaWaris('kakek', '1/6', 1))
-
-    if (suami > 0) result.push(new PenerimaWaris('suami', '1/4', 1))
-    else if (istri > 0) result.push(new PenerimaWaris('istri', '1/8', istri))
-
-    if (ibu > 0) result.push(new PenerimaWaris('ibu', '1/6', 1))
-    else if (nenek > 0) result.push(new PenerimaWaris('nenek', '1/6', 1))
-    else if (ibu_kakek > 0) result.push(new PenerimaWaris('ibu_kakek', '1/6', 1))
-
-    let aK, sI, iN
-    let penyebut = 0
-    let pembilangSementara = 1
-    const findKPK = []
-    for (const i in result) {
-      if (result[i].nama === 'ayah' || result[i].nama === 'kakek') {
-        aK = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+aK[1])
-        pembilangSementara *= +aK[1]
-      } else if (result[i].nama === 'suami' || result[i].nama === 'istri') {
-        sI = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+sI[1])
-        pembilangSementara *= +sI[1]
-      } else if (result[i].nama === 'ibu' || result[i].nama === 'nenek' || result[i].nama === 'ibu_kakek') {
-        iN = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+iN[1])
-        pembilangSementara *= +iN[1]
-      }
-    }
-
-    if (findKPK.length > 0) pembilangSementara = kpk(findKPK, pembilangSementara)
-
-    if (aK) {
-      aK[0] = (pembilangSementara / +aK[1]) * aK[0]
-      penyebut = aK[0]
-    }
-    if (sI) {
-      sI[0] = (pembilangSementara / +sI[1]) * sI[0]
-      penyebut += sI[0]
-    }
-    if (iN) {
-      iN[0] = (pembilangSementara / +iN[1]) * iN[0]
-      penyebut += iN[0]
-    }
-
-    const pembilang = penyebut > pembilangSementara ? penyebut : pembilangSementara
-
-    if (aK) {
-      aK[1] = pembilang
-      const idx = dataIndex(['ayah', 'kakek'], 'nama', result)
-      result[idx].bagian_terhitung = aK.join('/')
-      result[idx].updateFunds((aK[0] * funds) / pembilang)
-    }
-    if (sI) {
-      sI[1] = pembilang
-      const idx = dataIndex(['suami', 'istri'], 'nama', result)
-      result[idx].bagian_terhitung = sI.join('/')
-      result[idx].updateFunds((sI[0] * funds) / pembilang)
-    }
-    if (iN) {
-      iN[1] = pembilang
-      const idx = dataIndex(['ibu', 'nenek', 'ibu_kakek'], 'nama', result)
-      result[idx].bagian_terhitung = iN.join('/')
-      result[idx].updateFunds((iN[0] * funds) / pembilang)
-    }
-
-    const sisaPenyebut = pembilang - penyebut
-    const lastFunds = (sisaPenyebut * funds) / pembilang
-
-    if (anak_perempuan > 0) {
-      result.unshift(new PenerimaWaris('anak_perempuan', '1/2 bagian anak laki-laki', anak_perempuan))
-      result.unshift(new PenerimaWaris('anak_laki_laki', '2 kali lipat anak perempuan', anak_laki_laki))
-      const pembilangAnak = anak_laki_laki * 2 + anak_perempuan
-      const idxLk = dataIndex(['anak_laki_laki'], 'nama', result)
-      result[idxLk].updateCountPart(
-        `${anak_laki_laki * 2}/${pembilangAnak} dari sisa ${sisaPenyebut}/${pembilang}`,
-      )
-      result[idxLk].updateFunds(((anak_laki_laki * 2) * lastFunds) / pembilangAnak)
-      const idxPr = dataIndex(['anak_perempuan'], 'nama', result)
-      result[idxPr].updateCountPart(
-        `${anak_perempuan}/${pembilangAnak} dari sisa ${sisaPenyebut}/${pembilang}`,
-      )
-      result[idxPr].updateFunds((anak_perempuan * lastFunds) / pembilangAnak)
-    } else {
-      result.unshift(new PenerimaWaris('anak_laki_laki', 'Sisa pembagian seluruh harta', anak_laki_laki))
-      const idx = dataIndex(['anak_laki_laki'], 'nama', result)
-      result[idx].updateCountPart(`${sisaPenyebut}/${pembilang}`)
-      result[idx].updateFunds(lastFunds)
-    }
-
-    return result
-  }
-
-  // =======================================
-  //        JIKA PUNYA CUCU LAKI-LAKI
-  // =======================================
-  static haveGrandSon(body, funds) {
-    const { cucu_laki_laki, anak_perempuan, cucu_perempuan, ayah, kakek, suami, istri, ibu, nenek, ibu_kakek } = body
-    const result = []
-
-    if (anak_perempuan > 0) {
-      if (anak_perempuan > 1) result.push(new PenerimaWaris('anak_perempuan', '2/3', anak_perempuan))
-      else result.push(new PenerimaWaris('anak_perempuan', '1/2', 1))
-    }
-
-    if (ayah > 0) result.push(new PenerimaWaris('ayah', '1/6', 1))
-    else if (kakek > 0) result.push(new PenerimaWaris('kakek', '1/6', 1))
-
-    if (suami > 0) result.push(new PenerimaWaris('suami', '1/4', 1))
-    else if (istri > 0) result.push(new PenerimaWaris('istri', '1/8', istri))
-
-    if (ibu > 0) result.push(new PenerimaWaris('ibu', '1/6', 1))
-    else if (nenek > 0) result.push(new PenerimaWaris('nenek', '1/6', 1))
-    else if (ibu_kakek > 0) result.push(new PenerimaWaris('ibu_kakek', '1/6', 1))
-
-    let aP, aK, sI, iN
-    let penyebut = 0
-    let pembilangSementara = 1
-    const findKPK = []
-    for (const i in result) {
-      if (result[i].nama === 'anak_perempuan') {
-        aP = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+aP[1])
-        pembilangSementara *= +aP[1]
-      }
-      if (result[i].nama === 'ayah' || result[i].nama === 'kakek') {
-        aK = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+aK[1])
-        pembilangSementara *= +aK[1]
-      } else if (result[i].nama === 'suami' || result[i].nama === 'istri') {
-        sI = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+sI[1])
-        pembilangSementara *= +sI[1]
-      } else if (result[i].nama === 'ibu' || result[i].nama === 'nenek' || result[i].nama === 'ibu_kakek') {
-        iN = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+iN[1])
-        pembilangSementara *= +iN[1]
-      }
-    }
-
-    if (findKPK.length > 0) pembilangSementara = kpk(findKPK, pembilangSementara)
-
-    if (aP) {
-      aP[0] = (pembilangSementara / +aP[1]) * aP[0]
-      penyebut += aP[0]
-    }
-    if (aK) {
-      aK[0] = (pembilangSementara / +aK[1]) * aK[0]
-      penyebut += aK[0]
-    }
-    if (sI) {
-      sI[0] = (pembilangSementara / +sI[1]) * sI[0]
-      penyebut += sI[0]
-    }
-    if (iN) {
-      iN[0] = (pembilangSementara / +iN[1]) * iN[0]
-      penyebut += iN[0]
-    }
-
-    const pembilang = penyebut > pembilangSementara ? penyebut : pembilangSementara
-
-    if (aP) {
-      aP[1] = pembilang
-      const idx = dataIndex(['anak_perempuan'], 'nama', result)
-      result[idx].bagian_terhitung = aP.join('/')
-      result[idx].updateFunds((aP[0] * funds) / pembilang)
-    }
-    if (aK) {
-      aK[1] = pembilang
-      const idx = dataIndex(['ayah', 'kakek'], 'nama', result)
-      result[idx].bagian_terhitung = aK.join('/')
-      result[idx].updateFunds((aK[0] * funds) / pembilang)
-    }
-    if (sI) {
-      sI[1] = pembilang
-      const idx = dataIndex(['suami', 'istri'], 'nama', result)
-      result[idx].bagian_terhitung = sI.join('/')
-      result[idx].updateFunds((sI[0] * funds) / pembilang)
-    }
-    if (iN) {
-      iN[1] = pembilang
-      const idx = dataIndex(['ibu', 'nenek', 'ibu_kakek'], 'nama', result)
-      result[idx].bagian_terhitung = iN.join('/')
-      result[idx].updateFunds((iN[0] * funds) / pembilang)
-    }
-
-    const sisaPenyebut = pembilang - penyebut
-    const lastFunds = (sisaPenyebut * funds) / pembilang
-
-    if (cucu_perempuan > 0) {
-      result.unshift(new PenerimaWaris('cucu_perempuan', '1/2 bagian cucu laki-laki', cucu_perempuan))
-      result.unshift(new PenerimaWaris('cucu_laki_laki', '2 kali lipat cucu perempuan', cucu_laki_laki))
-      const pembilangCucu = cucu_laki_laki * 2 + cucu_perempuan
-      const idxLk = dataIndex(['cucu_laki_laki'], 'nama', result)
-      result[idxLk].updateCountPart(
-        `${cucu_laki_laki * 2}/${pembilangCucu} dari sisa ${sisaPenyebut}/${pembilang}`,
-      )
-      result[idxLk].updateFunds(((cucu_laki_laki * 2) * lastFunds) / pembilangCucu)
-      const idxPr = dataIndex(['cucu_perempuan'], 'nama', result)
-      result[idxPr].updateCountPart(
-        `${cucu_perempuan}/${pembilangCucu} dari sisa ${sisaPenyebut}/${pembilang}`,
-      )
-      result[idxPr].updateFunds((cucu_perempuan * lastFunds) / pembilangCucu)
-    } else {
-      result.unshift(new PenerimaWaris('cucu_laki_laki', 'Sisa pembagian seluruh harta', cucu_laki_laki))
-      const idx = dataIndex(['cucu_laki_laki'], 'nama', result)
-      result[idx].updateCountPart(`${sisaPenyebut}/${pembilang}`)
-      result[idx].updateFunds(lastFunds)
-    }
-
-    return result
-  }
-
-  // ===============================================
-  //  JIKA PUNYA ANAK PEREMPUAN ATAU CUCU PEREMPUAN
-  // ===============================================
-  static haveDaughterAndGrand(body, funds) {
-    const {
-      anak_perempuan,
-      cucu_perempuan,
-      ayah,
-      kakek,
-      suami,
-      istri,
-      ibu,
-      nenek,
-      ibu_kakek,
-      saudara_kandung,
-      saudari_kandung,
-      saudara_tiri_seayah,
-      saudari_seayah,
-      anak_laki_laki_saudara_kandung,
-      anak_laki_laki_saudara_tiri_seayah,
-      saudara_kandung_ayah,
-      saudara_tiri_seayah_ayah,
-      anak_laki_laki_saudara_kandung_ayah,
-      anak_laki_laki_saudara_tiri_seayah_ayah,
-    } = body
-    const result = []
-
-    if (anak_perempuan > 0) {
-      if (anak_perempuan > 1) {
-        result.push(new PenerimaWaris('anak_perempuan', '2/3', anak_perempuan))
-      } else {
-        result.push(new PenerimaWaris('anak_perempuan', '1/2', 1))
-        if (cucu_perempuan > 0) result.push(new PenerimaWaris('cucu_perempuan', '1/6', cucu_perempuan))
-      }
-    } else if (cucu_perempuan > 0) {
-      if (cucu_perempuan > 1) result.push(new PenerimaWaris('cucu_perempuan', '2/3', cucu_perempuan))
-      else result.push(new PenerimaWaris('cucu_perempuan', '1/2', 1))
-    }
-
-    if (ayah > 0) {
-      result.push(new PenerimaWaris('ayah', '1/6', 1))
-    } else if (kakek > 0) {
-      result.push(new PenerimaWaris('kakek', '1/6', 1))
-    } else if (saudara_kandung > 0) {
-      if (saudari_kandung > 0) {
-        result.push(new PenerimaWaris('saudara_kandung', '2 kali lipat saudari kandung', saudara_kandung))
-        result.push(new PenerimaWaris('saudari_kandung', 'setengah bagian saudara kandung', saudari_kandung))
-      } else {
-        result.push(new PenerimaWaris('saudara_kandung', 'sisa pembagian seluruh harta', saudara_kandung))
-      }
-    } else if (saudari_kandung > 0) {
-      result.push(new PenerimaWaris('saudari_kandung', 'sisa pembagian seluruh harta', saudari_kandung))
-    } else if (saudara_tiri_seayah > 0) {
-      if (saudari_seayah > 0) {
-        result.push(new PenerimaWaris('saudara_tiri_seayah', '2 kali lipat saudari seayah', saudara_tiri_seayah))
-        result.push(new PenerimaWaris('saudari_seayah', 'setengah bagian saudara seayah', saudari_seayah))
-      } else {
-        result.push(new PenerimaWaris('saudara_tiri_seayah', 'sisa pembagian seluruh harta', saudara_tiri_seayah))
-      }
-    } else if (saudari_seayah > 0) {
-      result.push(new PenerimaWaris('saudari_seayah', 'sisa pembagian seluruh harta', saudari_seayah))
-    } else if (anak_laki_laki_saudara_kandung > 0) {
-      result.push(
-        new PenerimaWaris(
-          'anak_laki_laki_saudara_kandung',
-          'sisa pembagian seluruh harta',
-          anak_laki_laki_saudara_kandung,
-        ),
-      )
-    } else if (anak_laki_laki_saudara_tiri_seayah > 0) {
-      result.push(
-        new PenerimaWaris(
-          'anak_laki_laki_saudara_tiri_seayah',
-          'sisa pembagian seluruh harta',
-          anak_laki_laki_saudara_tiri_seayah,
-        ),
-      )
-    } else if (saudara_kandung_ayah > 0) {
-      result.push(new PenerimaWaris('saudara_kandung_ayah', 'sisa pembagian seluruh harta', saudara_kandung_ayah))
-    } else if (saudara_tiri_seayah_ayah > 0) {
-      result.push(
-        new PenerimaWaris('saudara_tiri_seayah_ayah', 'sisa pembagian seluruh harta', saudara_tiri_seayah_ayah),
-      )
-    } else if (anak_laki_laki_saudara_kandung_ayah > 0) {
-      result.push(
-        new PenerimaWaris(
-          'anak_laki_laki_saudara_kandung_ayah',
-          'sisa pembagian seluruh harta',
-          anak_laki_laki_saudara_kandung_ayah,
-        ),
-      )
-    } else if (anak_laki_laki_saudara_tiri_seayah_ayah > 0) {
-      result.push(
-        new PenerimaWaris(
-          'anak_laki_laki_saudara_tiri_seayah_ayah',
-          'sisa pembagian seluruh harta',
-          anak_laki_laki_saudara_tiri_seayah_ayah,
-        ),
-      )
-    } else {
-      result.push(new PenerimaWaris('dzawil_arhaam', 'sisa pembagian seluruh harta', 1))
-    }
-
-    if (suami > 0) result.push(new PenerimaWaris('suami', '1/4', 1))
-    else if (istri > 0) result.push(new PenerimaWaris('istri', '1/8', istri))
-
-    if (ibu > 0) result.push(new PenerimaWaris('ibu', '1/6', 1))
-    else if (nenek > 0) result.push(new PenerimaWaris('nenek', '1/6', 1))
-    else if (ibu_kakek > 0) result.push(new PenerimaWaris('ibu_kakek', '1/6', 1))
-
-    let aP, cP, aK, sI, iN
-    let penyebut = 0
-    let pembilangSementara = 1
-    const findKPK = []
-    for (const i in result) {
-      if (result[i].nama === 'anak_perempuan') {
-        aP = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+aP[1])
-        pembilangSementara *= +aP[1]
-      }
-      if (result[i].nama === 'cucu_perempuan') {
-        cP = result[i].bagian_hukum_waris.split('/')
-        // Sumber asli menulis +aP[1] di sini; itu TypeError saat kasus hanya
-        // punya cucu perempuan tanpa anak perempuan.
-        findKPK.push(+cP[1])
-        pembilangSementara *= +cP[1]
-      }
-      if (result[i].nama === 'ayah' || result[i].nama === 'kakek') {
-        aK = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+aK[1])
-        pembilangSementara *= +aK[1]
-      } else if (result[i].nama === 'suami' || result[i].nama === 'istri') {
-        sI = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+sI[1])
-        pembilangSementara *= +sI[1]
-      } else if (result[i].nama === 'ibu' || result[i].nama === 'nenek' || result[i].nama === 'ibu_kakek') {
-        iN = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+iN[1])
-        pembilangSementara *= +iN[1]
-      }
-    }
-
-    if (findKPK.length > 0) pembilangSementara = kpk(findKPK, pembilangSementara)
-
-    if (aP) {
-      aP[0] = (pembilangSementara / +aP[1]) * aP[0]
-      penyebut += aP[0]
-    }
-    if (cP) {
-      cP[0] = (pembilangSementara / +cP[1]) * cP[0]
-      penyebut += cP[0]
-    }
-    if (aK) {
-      aK[0] = (pembilangSementara / +aK[1]) * aK[0]
-      penyebut += aK[0]
-    }
-    if (sI) {
-      sI[0] = (pembilangSementara / +sI[1]) * sI[0]
-      penyebut += sI[0]
-    }
-    if (iN) {
-      iN[0] = (pembilangSementara / +iN[1]) * iN[0]
-      penyebut += iN[0]
-    }
-
-    const pembilang = penyebut > pembilangSementara ? penyebut : pembilangSementara
-
-    if (aP) {
-      aP[1] = pembilang
-      const idx = dataIndex(['anak_perempuan'], 'nama', result)
-      result[idx].bagian_terhitung = aP.join('/')
-      result[idx].updateFunds((aP[0] * funds) / pembilang)
-    }
-    if (cP) {
-      cP[1] = pembilang
-      const idx = dataIndex(['cucu_perempuan'], 'nama', result)
-      result[idx].bagian_terhitung = cP.join('/')
-      result[idx].updateFunds((cP[0] * funds) / pembilang)
-    }
-    if (aK) {
-      aK[1] = pembilang
-      const idx = dataIndex(['ayah', 'kakek'], 'nama', result)
-      result[idx].bagian_terhitung = aK.join('/')
-      result[idx].updateFunds((aK[0] * funds) / pembilang)
-    }
-    if (sI) {
-      sI[1] = pembilang
-      const idx = dataIndex(['suami', 'istri'], 'nama', result)
-      result[idx].bagian_terhitung = sI.join('/')
-      result[idx].updateFunds((sI[0] * funds) / pembilang)
-    }
-    if (iN) {
-      iN[1] = pembilang
-      const idx = dataIndex(['ibu', 'nenek', 'ibu_kakek'], 'nama', result)
-      result[idx].bagian_terhitung = iN.join('/')
-      result[idx].updateFunds((iN[0] * funds) / pembilang)
-    }
-
-    const sisaPenyebut = pembilang - penyebut
-    const lastFunds = (sisaPenyebut * funds) / pembilang
-
-    // Penerima yang bagian_terhitung-nya masih kosong = penerima "sisa" (ashabah).
-    const idxSisa = dataIndex([''], 'bagian_terhitung', result)
-    const namaSisa = idxSisa !== -1 ? result[idxSisa].nama : ''
-
-    if (ayah > 0 || kakek > 0) {
-      const idx = dataIndex(['ayah', 'kakek'], 'nama', result)
-      result[idx].bagian_terhitung += ` + sisa ${sisaPenyebut}/${pembilang}`
-      result[idx].updateFunds(result[idx].dana_didapat + lastFunds)
-    } else if (
-      namaSisa === 'saudara_kandung' ||
-      namaSisa === 'saudari_kandung' ||
-      namaSisa === 'saudara_tiri_seayah' ||
-      namaSisa === 'saudari_seayah'
-    ) {
-      if (saudara_kandung > 0) {
-        if (saudari_kandung > 0) {
-          const pembilangBaru = saudara_kandung * 2 + saudari_kandung
-          const idxLk = dataIndex(['saudara_kandung'], 'nama', result)
-          result[idxLk].updateCountPart(
-            `${saudara_kandung * 2}/${pembilangBaru} dari sisa ${sisaPenyebut}/${pembilang}`,
-          )
-          result[idxLk].updateFunds(((saudara_kandung * 2) * lastFunds) / pembilangBaru)
-          const idxPr = dataIndex(['saudari_kandung'], 'nama', result)
-          result[idxPr].updateCountPart(
-            `${saudari_kandung}/${pembilangBaru} dari sisa ${sisaPenyebut}/${pembilang}`,
-          )
-          result[idxPr].updateFunds((saudari_kandung * lastFunds) / pembilangBaru)
-        } else {
-          result[idxSisa].updateCountPart(`${sisaPenyebut}/${pembilang}`)
-          result[idxSisa].updateFunds(lastFunds)
-        }
-      } else if (saudari_kandung > 0) {
-        result[idxSisa].updateCountPart(`${sisaPenyebut}/${pembilang}`)
-        result[idxSisa].updateFunds(lastFunds)
-      } else if (saudara_tiri_seayah > 0) {
-        if (saudari_seayah > 0) {
-          const pembilangBaru = saudara_tiri_seayah * 2 + saudari_seayah
-          const idxLk = dataIndex(['saudara_tiri_seayah'], 'nama', result)
-          result[idxLk].updateCountPart(
-            `${saudara_tiri_seayah * 2}/${pembilangBaru} dari sisa ${sisaPenyebut}/${pembilang}`,
-          )
-          result[idxLk].updateFunds(((saudara_tiri_seayah * 2) * lastFunds) / pembilangBaru)
-          const idxPr = dataIndex(['saudari_seayah'], 'nama', result)
-          result[idxPr].updateCountPart(
-            `${saudari_seayah}/${pembilangBaru} dari sisa ${sisaPenyebut}/${pembilang}`,
-          )
-          result[idxPr].updateFunds((saudari_seayah * lastFunds) / pembilangBaru)
-        } else {
-          result[idxSisa].updateCountPart(`${sisaPenyebut}/${pembilang}`)
-          result[idxSisa].updateFunds(lastFunds)
-        }
-      } else if (saudari_seayah > 0) {
-        result[idxSisa].updateCountPart(`${sisaPenyebut}/${pembilang}`)
-        result[idxSisa].updateFunds(lastFunds)
-      }
-    } else if (idxSisa !== -1) {
-      result[idxSisa].updateCountPart(`${sisaPenyebut}/${pembilang}`)
-      result[idxSisa].updateFunds(lastFunds)
-    }
-
-    return result
-  }
-
-  // =======================================
-  //       JIKA PUNYA AYAH ATAU KAKEK
-  // =======================================
-  static haveFatherAndGrand(body, funds) {
-    const { ayah, kakek, ibu, nenek, ibu_kakek, suami, istri } = body
-    const result = []
-
-    if (suami > 0 || istri > 0) {
-      if (suami > 0) result.push(new PenerimaWaris('suami', '1/2', 1))
-      else if (istri > 0) result.push(new PenerimaWaris('istri', '1/4', istri))
-      result.push(new PenerimaWaris('ibu', '1/3 dari sisa pembagian seluruh harta', 1))
-    } else if (ibu > 0) {
-      result.push(new PenerimaWaris('ibu', '1/3', 1))
-    }
-
-    if (ibu < 1) {
-      if (nenek > 0) result.push(new PenerimaWaris('nenek', '1/6', 1))
-      else if (ibu_kakek > 0) result.push(new PenerimaWaris('ibu_kakek', '1/6', 1))
-    }
-
-    let sI, iN
-    let penyebut = 0
-    let pembilangSementara = 1
-    const findKPK = []
-    for (const i in result) {
-      if (result[i].nama === 'suami' || result[i].nama === 'istri') {
-        sI = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+sI[1])
-        pembilangSementara *= +sI[1]
-      } else if (
-        (result[i].nama === 'ibu' && result[i].bagian_didapat === '1/3') ||
-        result[i].nama === 'nenek' ||
-        result[i].nama === 'ibu_kakek'
+    // 3b. KASUS PAS (totalSaham === am)
+    if (totalSaham === am) {
+      this.beneficiaries.forEach((b, idx) => {
+        const saham = sahamList[idx]
+        b.updateCountPart(`${saham}/${am}`)
+        b.updateFunds((this.dana * saham) / am)
+      })
+      // Deteksi catatan kasus khusus Musytarakah (Suami + Ibu/Nenek + 2+ Sdr Seibu + Sdr Kandung)
+      if (
+        d.suami > 0 &&
+        (d.ibu > 0 || d.nenek > 0) &&
+        d.saudara_saudari_tiri_seibu >= 2 &&
+        d.saudara_kandung > 0
       ) {
-        iN = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+iN[1])
-        pembilangSementara *= +iN[1]
+        this.kasusKhusus = 'musytarakah'
+        this.catatanKhusus.push(
+          'Kasus khusus Musytarakah (Al-Himariyyah): sisa habis oleh Ashabul Furudh sehingga Saudara Kandung mendapat 0 (pendapat Hanafi/Hanbali). Menurut mazhab Syafi’i, Saudara Kandung berbagi 1/3 bersama Saudara Seibu — disarankan konsultasi ahli faraid.',
+        )
       }
+      return this.bangunKeluaran()
     }
 
-    if (findKPK.length > 0) pembilangSementara = kpk(findKPK, pembilangSementara)
+    // 3c. KASUS SISA (totalSaham < am)
+    const sisaSaham = am - totalSaham
+    const adaPenerimaSisa = this.ashabah.length > 0 || Boolean(this.ashabahMaaFurudh)
 
-    if (sI) {
-      sI[0] = (pembilangSementara / +sI[1]) * sI[0]
-      penyebut += sI[0]
-    }
-    if (iN) {
-      iN[0] = (pembilangSementara / +iN[1]) * iN[0]
-      penyebut += iN[0]
-    }
+    if (adaPenerimaSisa) {
+      // Berikan hak Ashabul Furudh terlebih dahulu
+      this.beneficiaries.forEach((b, idx) => {
+        const saham = sahamList[idx]
+        b.updateCountPart(`${saham}/${am}`)
+        b.updateFunds((this.dana * saham) / am)
+      })
 
-    const pembilang = penyebut > pembilangSementara ? penyebut : pembilangSementara
+      const sisaDana = (this.dana * sisaSaham) / am
 
-    if (sI) {
-      sI[1] = pembilang
-      const idx = dataIndex(['suami', 'istri'], 'nama', result)
-      result[idx].bagian_terhitung = sI.join('/')
-      result[idx].updateFunds((sI[0] * funds) / pembilang)
-    }
-    if (iN) {
-      iN[1] = pembilang
-      const idx = dataIndex(['ibu', 'nenek', 'ibu_kakek'], 'nama', result)
-      result[idx].bagian_terhitung = iN.join('/')
-      result[idx].updateFunds((iN[0] * funds) / pembilang)
-    }
-
-    const sisaPenyebut = pembilang - penyebut
-    let lastFunds = (sisaPenyebut * funds) / pembilang
-    let text = ''
-
-    const idxIbu = dataIndex(['ibu'], 'nama', result)
-    if (ibu > 0 && result[idxIbu].bagian_didapat !== '1/3') {
-      result[idxIbu].updateCountPart(`1/3 dari ${sisaPenyebut}/${pembilang}`)
-      result[idxIbu].updateFunds(lastFunds / 3)
-      lastFunds -= lastFunds / 3
-      text = ' - 1/3 bagian ibu'
+      if (this.ashabah.length > 0) {
+        this.distribusiAshabah(sisaDana, sisaSaham, am)
+      } else if (this.ashabahMaaFurudh) {
+        // Gabungkan 1/6 + Sisa pada satu entri Ayah atau Kakek (tidak duplikasi kartu)
+        const idxEntri = this.beneficiaries.findIndex((b) => b.nama === this.ashabahMaaFurudh)
+        if (idxEntri !== -1) {
+          const entri = this.beneficiaries[idxEntri]
+          const sahamFurudh = sahamList[idxEntri]
+          const sahamTotal = sahamFurudh + sisaSaham
+          entri.bagian_hukum_waris = '1/6 + Sisa (Ashabah)'
+          entri.updateCountPart(`${sahamFurudh}/${am} + Sisa ${sisaSaham}/${am} (${sahamTotal}/${am})`)
+          entri.updateFunds((this.dana * sahamTotal) / am)
+        }
+      }
+      return this.bangunKeluaran()
     }
 
-    const nama = ayah > 0 ? 'ayah' : 'kakek'
-    result.unshift(new PenerimaWaris(nama, 'Sisa pembagian seluruh harta', 1))
-    const idx = dataIndex([nama], 'nama', result)
-    result[idx].updateCountPart(`${sisaPenyebut}/${pembilang}${text}`)
-    result[idx].updateFunds(lastFunds)
+    // 3d. KASUS RADD (totalSaham < am dan TIDAK ada Ashabah — KHI Pasal 193)
+    const idxPasangan = this.beneficiaries.findIndex((b) => b.nama === 'suami' || b.nama === 'istri')
+    const daftarNasabIdx = this.beneficiaries
+      .map((b, idx) => ({ b, idx }))
+      .filter(({ b }) => b.nama !== 'suami' && b.nama !== 'istri')
 
-    return result
+    if (idxPasangan === -1 && daftarNasabIdx.length > 0) {
+      // Radd tanpa pasangan: seluruh harta dibagi proporsional ke Ashabul Furudh Nasabiyah
+      this.kasusKhusus = 'radd'
+      this.asalMasalahAkhir = totalSaham
+      this.catatanKhusus.push(
+        `Kasus Radd (KHI Pasal 193): terdapat sisa tanpa Ashabah, sehingga seluruh harta dikembalikan secara proporsional kepada ahli waris nasabiyah (penyebut turun dari ${am} menjadi ${totalSaham}).`,
+      )
+      this.beneficiaries.forEach((b, idx) => {
+        const saham = sahamList[idx]
+        b.updateCountPart(`${saham}/${totalSaham} (Radd)`)
+        b.updateFunds((this.dana * saham) / totalSaham)
+      })
+      return this.bangunKeluaran()
+    }
+
+    if (idxPasangan !== -1 && daftarNasabIdx.length > 0) {
+      // Radd dengan pasangan: pasangan mengambil porsi tetapnya, sisa di-Radd ke ahli waris nasabiyah
+      this.kasusKhusus = 'radd'
+      const pasangan = this.beneficiaries[idxPasangan]
+      const sahamPasangan = sahamList[idxPasangan]
+      const danaPasangan = (this.dana * sahamPasangan) / am
+      pasangan.updateCountPart(`${sahamPasangan}/${am}`)
+      pasangan.updateFunds(danaPasangan)
+
+      const sisaSetelahPasangan = this.dana - danaPasangan
+      const pembilangSisa = am - sahamPasangan
+      const totalSahamNasab = daftarNasabIdx.reduce((sum, item) => sum + sahamList[item.idx], 0)
+
+      this.catatanKhusus.push(
+        'Kasus Radd dengan pasangan (KHI Pasal 193 & Jumhur): pasangan menerima bagian tetapnya, lalu sisa harta dikembalikan secara proporsional kepada ahli waris nasabiyah.',
+      )
+
+      for (const { b, idx } of daftarNasabIdx) {
+        const saham = sahamList[idx]
+        const danaRadd = (sisaSetelahPasangan * saham) / totalSahamNasab
+        const pecahanAkhir = sederhanakanPecahan(pembilangSisa * saham, am * totalSahamNasab)
+        b.updateCountPart(`${pecahanAkhir} (Radd)`)
+        b.updateFunds(danaRadd)
+      }
+      return this.bangunKeluaran()
+    }
+
+    // Hanya pasangan tunggal tanpa ahli waris nasab lain
+    this.kasusKhusus = 'dzawil_arham'
+    const pasangan = this.beneficiaries[idxPasangan]
+    const sahamPasangan = sahamList[idxPasangan]
+    pasangan.updateCountPart(`${sahamPasangan}/${am}`)
+    pasangan.updateFunds((this.dana * sahamPasangan) / am)
+
+    const sisaDana = (this.dana * sisaSaham) / am
+    const dz = new PenerimaWaris('dzawil_arhaam', 'Sisa (Dzawil Arham / Baitul Mal)', 1)
+    dz.updateCountPart(`${sisaSaham}/${am}`)
+    dz.updateFunds(sisaDana)
+    this.beneficiaries.push(dz)
+    this.catatanKhusus.push(
+      'Hanya pasangan yang menjadi ahli waris utama; sisa setelah bagian tetap pasangan dicatat untuk Dzawil Arham / Baitul Mal (konsultasikan ke Pengadilan Agama terkait penerapan Radd/KHI Pasal 193).',
+    )
+    return this.bangunKeluaran()
   }
 
-  // ================================================
-  //  JIKA PUNYA SAUDARA KANDUNG ATAU SAUDARA SEAYAH
-  // ================================================
-  static haveSiblings(body, funds) {
-    const {
-      saudara_saudari_tiri_seibu,
-      saudara_kandung,
-      saudari_kandung,
-      saudara_tiri_seayah,
-      saudari_seayah,
-      suami,
-      istri,
-      ibu,
-      nenek,
-      ibu_kakek,
-    } = body
-    const result = []
+  distribusiAshabah(sisaDana, sisaSaham, baseAm) {
+    if (!this.ashabah.length) return
 
-    if (saudara_saudari_tiri_seibu > 0) {
-      if (saudara_saudari_tiri_seibu > 1) {
-        result.push(new PenerimaWaris('saudara_saudari_tiri_seibu', '1/3', saudara_saudari_tiri_seibu))
-      } else {
-        result.push(new PenerimaWaris('saudara_saudari_tiri_seibu', '1/6', saudara_saudari_tiri_seibu))
+    const pasangan2Banding1 = [
+      ['anak_laki_laki', 'anak_perempuan', '2 kali lipat anak perempuan', '1/2 bagian anak laki-laki'],
+      ['cucu_laki_laki', 'cucu_perempuan', '2 kali lipat cucu perempuan', '1/2 bagian cucu laki-laki'],
+      ['saudara_kandung', 'saudari_kandung', '2 kali lipat saudari kandung', '1/2 bagian saudara kandung'],
+      ['saudara_tiri_seayah', 'saudari_seayah', '2 kali lipat saudari seayah', '1/2 bagian saudara seayah'],
+    ]
+
+    for (const [kunciLk, kunciPr, labelLk, labelPr] of pasangan2Banding1) {
+      if (this.ashabah.includes(kunciLk) && this.ashabah.includes(kunciPr)) {
+        const nL = this.data[kunciLk] || 0
+        const nP = this.data[kunciPr] || 0
+        const totalPorsi = nL * 2 + nP
+        if (totalPorsi > 0) {
+          const danaPerPorsi = sisaDana / totalPorsi
+          const labelSisa = baseAm === 1 ? 'seluruh harta' : `sisa ${sisaSaham}/${baseAm}`
+
+          const pL = new PenerimaWaris(kunciLk, labelLk, nL)
+          pL.updateFunds(danaPerPorsi * 2 * nL)
+          pL.updateCountPart(`${nL * 2}/${totalPorsi} dari ${labelSisa}`)
+          this.beneficiaries.push(pL)
+
+          const pP = new PenerimaWaris(kunciPr, labelPr, nP)
+          pP.updateFunds(danaPerPorsi * nP)
+          pP.updateCountPart(`${nP}/${totalPorsi} dari ${labelSisa}`)
+          this.beneficiaries.push(pP)
+        }
+        return
       }
     }
 
-    if (suami > 0) result.push(new PenerimaWaris('suami', '1/2', 1))
-    else if (istri > 0) result.push(new PenerimaWaris('istri', '1/4', istri))
-
-    if (ibu > 0) result.push(new PenerimaWaris('ibu', '1/6', 1))
-    else if (nenek > 0) result.push(new PenerimaWaris('nenek', '1/6', 1))
-    else if (ibu_kakek > 0) result.push(new PenerimaWaris('ibu_kakek', '1/6', 1))
-
-    if (saudara_kandung < 1 && saudari_kandung > 0) {
-      if (saudari_kandung > 1) result.push(new PenerimaWaris('saudari_kandung', '2/3', saudari_kandung))
-      else result.push(new PenerimaWaris('saudari_kandung', '1/2', 1))
-    }
-
-    let ssI, sI, iN, sK
-    let penyebut = 0
-    let pembilangSementara = 1
-    const findKPK = []
-    for (const i in result) {
-      if (result[i].nama === 'saudara_saudari_tiri_seibu') {
-        ssI = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+ssI[1])
-        pembilangSementara *= +ssI[1]
-      } else if (result[i].nama === 'suami' || result[i].nama === 'istri') {
-        sI = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+sI[1])
-        pembilangSementara *= +sI[1]
-      } else if (result[i].nama === 'ibu' || result[i].nama === 'nenek' || result[i].nama === 'ibu_kakek') {
-        iN = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+iN[1])
-        pembilangSementara *= +iN[1]
-      } else if (result[i].nama === 'saudari_kandung') {
-        sK = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+sK[1])
-        pembilangSementara *= +sK[1]
-      }
-    }
-
-    if (findKPK.length > 0) pembilangSementara = kpk(findKPK, pembilangSementara)
-
-    if (ssI) {
-      ssI[0] = (pembilangSementara / +ssI[1]) * ssI[0]
-      penyebut += ssI[0]
-    }
-    if (sI) {
-      sI[0] = (pembilangSementara / +sI[1]) * sI[0]
-      penyebut += sI[0]
-    }
-    if (iN) {
-      iN[0] = (pembilangSementara / +iN[1]) * iN[0]
-      penyebut += iN[0]
-    }
-    if (sK) {
-      sK[0] = (pembilangSementara / +sK[1]) * sK[0]
-      penyebut += sK[0]
-    }
-
-    const pembilang = penyebut > pembilangSementara ? penyebut : pembilangSementara
-
-    if (ssI) {
-      ssI[1] = pembilang
-      const idx = dataIndex(['saudara_saudari_tiri_seibu'], 'nama', result)
-      result[idx].bagian_terhitung = ssI.join('/')
-      result[idx].updateFunds((ssI[0] * funds) / pembilang)
-    }
-    if (sI) {
-      sI[1] = pembilang
-      const idx = dataIndex(['suami', 'istri'], 'nama', result)
-      result[idx].bagian_terhitung = sI.join('/')
-      result[idx].updateFunds((sI[0] * funds) / pembilang)
-    }
-    if (iN) {
-      iN[1] = pembilang
-      const idx = dataIndex(['ibu', 'nenek', 'ibu_kakek'], 'nama', result)
-      result[idx].bagian_terhitung = iN.join('/')
-      result[idx].updateFunds((iN[0] * funds) / pembilang)
-    }
-    if (sK) {
-      sK[1] = pembilang
-      const idx = dataIndex(['saudari_kandung'], 'nama', result)
-      result[idx].bagian_terhitung = sK.join('/')
-      result[idx].updateFunds((sK[0] * funds) / pembilang)
-    }
-
-    const sisaPenyebut = pembilang - penyebut
-    const lastFunds = (sisaPenyebut * funds) / pembilang
-
-    const name =
-      saudara_kandung > 0 ? ['saudara_kandung', 'saudari_kandung'] : ['saudara_tiri_seayah', 'saudari_seayah']
-    const jmlLk = jumlahAtauSatu(body[name[0]])
-    const jmlPr = jumlahAtauSatu(body[name[1]])
-
-    if (saudari_seayah > 0 || (saudara_tiri_seayah < 1 && saudari_kandung > 0)) {
-      result.unshift(new PenerimaWaris(name[1], `1/2 bagian ${name[0]}`, jmlPr))
-      result.unshift(new PenerimaWaris(name[0], `2 kali lipat ${name[1]}`, jmlLk))
-      const pembilangBaru = jmlLk * 2 + jmlPr
-      const idxLk = dataIndex([name[0]], 'nama', result)
-      result[idxLk].updateCountPart(`${jmlLk * 2}/${pembilangBaru} dari sisa ${sisaPenyebut}/${pembilang}`)
-      result[idxLk].updateFunds(((jmlLk * 2) * lastFunds) / pembilangBaru)
-      const idxPr = dataIndex([name[1]], 'nama', result)
-      result[idxPr].updateCountPart(`${jmlPr}/${pembilangBaru} dari sisa ${sisaPenyebut}/${pembilang}`)
-      result[idxPr].updateFunds((jmlPr * lastFunds) / pembilangBaru)
-    } else {
-      result.unshift(new PenerimaWaris(name[0], 'Sisa pembagian seluruh harta', jmlLk))
-      const idx = dataIndex([name[0]], 'nama', result)
-      result[idx].updateCountPart(`${sisaPenyebut}/${pembilang}`)
-      result[idx].updateFunds(lastFunds)
-    }
-
-    return result
+    // Tunggal Ashabah (binafsihi atau ma'al ghair)
+    const nama = this.ashabah[0]
+    const orang = Math.max(1, Number(this.data[nama]) || 1)
+    const labelHukum =
+      (nama === 'saudari_kandung' && this.saudariKandungMaalGhair) ||
+      (nama === 'saudari_seayah' && this.saudariSeayahMaalGhair)
+        ? 'Sisa (Ashabah Ma’al Ghair)'
+        : 'Sisa (Ashabah)'
+    const p = new PenerimaWaris(nama, labelHukum, orang)
+    p.updateFunds(sisaDana)
+    p.updateCountPart(baseAm === 1 ? '1/1' : `Sisa ${sisaSaham}/${baseAm}`)
+    this.beneficiaries.push(p)
   }
 
-  // =======================================
-  //           AHLI WARIS LAINNYA
-  // =======================================
-  static haveAnother(body, funds) {
-    const {
-      anak_laki_laki_saudara_kandung,
-      anak_laki_laki_saudara_tiri_seayah,
-      saudara_kandung_ayah,
-      saudara_tiri_seayah_ayah,
-      anak_laki_laki_saudara_kandung_ayah,
-      anak_laki_laki_saudara_tiri_seayah_ayah,
-      saudari_kandung,
-      saudari_seayah,
-      suami,
-      istri,
-      ibu,
-      nenek,
-      ibu_kakek,
-      saudara_saudari_tiri_seibu,
-      pria_wanita_yang_memerdekakan_budak,
-    } = body
-    const result = []
+  bangunKeluaran() {
+    const musytarakah = this.kasusKhusus === 'musytarakah'
+    const ahliWarisTerhalang = deteksiTerhalang(this.data, this.beneficiaries, {
+      saudariKandungMaalGhair: this.saudariKandungMaalGhair,
+      musytarakah,
+    })
 
-    if (saudara_saudari_tiri_seibu > 0) {
-      if (saudara_saudari_tiri_seibu > 1) {
-        result.push(new PenerimaWaris('saudara_saudari_tiri_seibu', '1/3', saudara_saudari_tiri_seibu))
-      } else {
-        result.push(new PenerimaWaris('saudara_saudari_tiri_seibu', '1/6', saudara_saudari_tiri_seibu))
-      }
+    return {
+      penerima_waris: this.beneficiaries,
+      ahli_waris_terhalang: ahliWarisTerhalang,
+      kasus_khusus: this.kasusKhusus,
+      catatan_khusus: this.catatanKhusus,
+      asal_masalah: this.asalMasalah,
+      asal_masalah_akhir: this.asalMasalahAkhir,
     }
-
-    if (suami > 0) result.push(new PenerimaWaris('suami', '1/2', 1))
-    else if (istri > 0) result.push(new PenerimaWaris('istri', '1/4', istri))
-
-    if (ibu > 0) {
-      if (saudari_kandung < 1 && saudari_seayah < 1) result.push(new PenerimaWaris('ibu', '1/3', 1))
-      else result.push(new PenerimaWaris('ibu', '1/6', 1))
-    } else if (nenek > 0) {
-      result.push(new PenerimaWaris('nenek', '1/6', 1))
-    } else if (ibu_kakek > 0) {
-      result.push(new PenerimaWaris('ibu_kakek', '1/6', 1))
-    }
-
-    if (saudari_kandung > 0) {
-      if (saudari_kandung > 1) result.push(new PenerimaWaris('saudari_kandung', '2/3', saudari_kandung))
-      else result.push(new PenerimaWaris('saudari_kandung', '1/2', 1))
-    } else if (saudari_seayah > 0) {
-      if (saudari_seayah > 1) result.push(new PenerimaWaris('saudari_seayah', '2/3', saudari_seayah))
-      else result.push(new PenerimaWaris('saudari_seayah', '1/2', 1))
-    }
-
-    let ssI, sI, iN, sKA
-    let penyebut = 0
-    let pembilangSementara = 1
-    const findKPK = []
-    for (const i in result) {
-      if (result[i].nama === 'suami' || result[i].nama === 'istri') {
-        sI = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+sI[1])
-        pembilangSementara *= +sI[1]
-      } else if (result[i].nama === 'ibu' || result[i].nama === 'nenek' || result[i].nama === 'ibu_kakek') {
-        iN = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+iN[1])
-        pembilangSementara *= +iN[1]
-      } else if (result[i].nama === 'saudari_kandung' || result[i].nama === 'saudari_seayah') {
-        sKA = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+sKA[1])
-        pembilangSementara *= +sKA[1]
-      } else if (result[i].nama === 'saudara_saudari_tiri_seibu') {
-        ssI = result[i].bagian_hukum_waris.split('/')
-        findKPK.push(+ssI[1])
-        pembilangSementara *= +ssI[1]
-      }
-    }
-
-    if (findKPK.length > 0) pembilangSementara = kpk(findKPK, pembilangSementara)
-
-    if (ssI) {
-      ssI[0] = (pembilangSementara / +ssI[1]) * ssI[0]
-      penyebut += ssI[0]
-    }
-    if (sI) {
-      sI[0] = (pembilangSementara / +sI[1]) * sI[0]
-      penyebut += sI[0]
-    }
-    if (iN) {
-      iN[0] = (pembilangSementara / +iN[1]) * iN[0]
-      penyebut += iN[0]
-    }
-    if (sKA) {
-      sKA[0] = (pembilangSementara / +sKA[1]) * sKA[0]
-      penyebut += sKA[0]
-    }
-
-    const pembilang = penyebut > pembilangSementara ? penyebut : pembilangSementara
-
-    if (ssI) {
-      ssI[1] = pembilang
-      const idx = dataIndex(['saudara_saudari_tiri_seibu'], 'nama', result)
-      result[idx].bagian_terhitung = ssI.join('/')
-      result[idx].updateFunds((ssI[0] * funds) / pembilang)
-    }
-    if (sI) {
-      sI[1] = pembilang
-      const idx = dataIndex(['suami', 'istri'], 'nama', result)
-      result[idx].bagian_terhitung = sI.join('/')
-      result[idx].updateFunds((sI[0] * funds) / pembilang)
-    }
-    if (iN) {
-      iN[1] = pembilang
-      const idx = dataIndex(['ibu', 'nenek', 'ibu_kakek'], 'nama', result)
-      result[idx].bagian_terhitung = iN.join('/')
-      result[idx].updateFunds((iN[0] * funds) / pembilang)
-    }
-    if (sKA) {
-      sKA[1] = pembilang
-      const idx = dataIndex(['saudari_kandung', 'saudari_seayah'], 'nama', result)
-      result[idx].bagian_terhitung = sKA.join('/')
-      result[idx].updateFunds((sKA[0] * funds) / pembilang)
-    }
-
-    const sisaPenyebut = pembilang - penyebut
-    const lastFunds = (sisaPenyebut * funds) / pembilang
-
-    let name
-    if (anak_laki_laki_saudara_kandung > 0) name = 'anak_laki_laki_saudara_kandung'
-    else if (anak_laki_laki_saudara_tiri_seayah > 0) name = 'anak_laki_laki_saudara_tiri_seayah'
-    else if (saudara_kandung_ayah > 0) name = 'saudara_kandung_ayah'
-    else if (saudara_tiri_seayah_ayah > 0) name = 'saudara_tiri_seayah_ayah'
-    else if (anak_laki_laki_saudara_kandung_ayah > 0) name = 'anak_laki_laki_saudara_kandung_ayah'
-    else if (anak_laki_laki_saudara_tiri_seayah_ayah > 0) name = 'anak_laki_laki_saudara_tiri_seayah_ayah'
-    else if (pria_wanita_yang_memerdekakan_budak > 0) name = 'pria_wanita_yang_memerdekakan_budak'
-    else name = 'dzawil_arhaam'
-
-    result.unshift(new PenerimaWaris(name, 'Sisa pembagian seluruh harta', jumlahAtauSatu(body[name])))
-    const idx = dataIndex([name], 'nama', result)
-    result[idx].bagian_terhitung = `${sisaPenyebut}/${pembilang}`
-    result[idx].updateFunds(lastFunds)
-
-    return result
   }
 }
 
-// Pembungkus publik: menerima payload Faraidh-API, mengembalikan daftar penerima.
+// API lengkap untuk kalkulator frontend & pengujian audit (menyertakan daftar terhalang & kasus khusus)
+export function hitungFaraidDetail(ahliWaris, totalHarta) {
+  const solver = new SolverFaraidTerpadu(ahliWaris, totalHarta)
+  return solver.selesaikan()
+}
+
+// Kontrak publik lama (kompatibel 100% dengan api/lib/faraidh.js dan Faraidh-API):
+// mengembalikan array PenerimaWaris.
 export function hitungFaraidLokal(ahliWaris, totalHarta) {
-  return AhliWaris.solving({ ahli_waris: ahliWaris, total_harta: totalHarta })
+  return hitungFaraidDetail(ahliWaris, totalHarta).penerima_waris
 }
 
 export default hitungFaraidLokal

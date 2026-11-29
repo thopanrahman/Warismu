@@ -4,7 +4,7 @@ import { computed, reactive, ref } from 'vue'
 const form = reactive({
   nama: '',
   email: '',
-  topik: 'Pertanyaan umum',
+  topik: 'Pertanyaan umum seputar faraid',
   pesan: '',
 })
 
@@ -54,7 +54,7 @@ function kirim() {
 function ulangi() {
   form.nama = ''
   form.email = ''
-  form.topik = 'Pertanyaan umum'
+  form.topik = 'Pertanyaan umum seputar faraid'
   form.pesan = ''
   terkirim.value = false
 }
@@ -69,9 +69,13 @@ function ulangi() {
       >
         <i class="fa-solid fa-circle-check"></i>
       </span>
-      <h3 class="font-display font-bold text-2xl text-forest-950">Pesan Telah Diterima</h3>
+      <h3 class="font-display font-bold text-2xl text-forest-950">Draf Pesan Siap Dikirim</h3>
       <p class="text-xs sm:text-sm text-ink-600 mt-2 max-w-sm mx-auto leading-relaxed">
-        Terima kasih, <strong class="text-ink-900">{{ form.nama }}</strong>. Pesan Anda mengenai topik “{{ form.topik }}” telah tercatat dan akan ditindaklanjuti ke <strong class="text-ink-900">{{ form.email }}</strong>.
+        Terima kasih, <strong class="text-ink-900">{{ form.nama }}</strong>. Untuk pengiriman langsung ke tim WarisMu mengenai topik “{{ form.topik }}”, silakan kirimkan melalui email resmi
+        <a
+          :href="`mailto:warismu@gmail.com?subject=${encodeURIComponent('[WarisMu] ' + form.topik)}&body=${encodeURIComponent(form.pesan + '\n\nPengirim: ' + form.nama + ' (' + form.email + ')')}`"
+          class="font-bold text-forest-900 underline"
+        >warismu@gmail.com</a>.
       </p>
       <button
         type="button"
@@ -96,10 +100,10 @@ function ulangi() {
             type="text"
             placeholder="Contoh: Ahmad Fauzan"
             class="w-full h-11 px-4 rounded-xl border bg-canvas text-xs text-ink-900 placeholder:text-ink-400 outline-none focus:border-forest-800 focus:ring-2 focus:ring-forest-800/20 transition-all"
-            :class="error.nama ? 'border-danger-DEFAULT' : 'border-forest-900/15'"
+            :class="error.nama ? 'border-danger' : 'border-forest-900/15'"
             @input="validasiNama"
           />
-          <p v-if="error.nama" class="text-[11px] text-danger-DEFAULT font-bold mt-1">{{ error.nama }}</p>
+          <p v-if="error.nama" class="text-[11px] text-danger font-bold mt-1">{{ error.nama }}</p>
         </div>
 
         <div>
@@ -112,10 +116,10 @@ function ulangi() {
             type="email"
             placeholder="contoh@domain.com"
             class="w-full h-11 px-4 rounded-xl border bg-canvas text-xs text-ink-900 placeholder:text-ink-400 outline-none focus:border-forest-800 focus:ring-2 focus:ring-forest-800/20 transition-all"
-            :class="error.email ? 'border-danger-DEFAULT' : 'border-forest-900/15'"
+            :class="error.email ? 'border-danger' : 'border-forest-900/15'"
             @input="validasiEmail"
           />
-          <p v-if="error.email" class="text-[11px] text-danger-DEFAULT font-bold mt-1">{{ error.email }}</p>
+          <p v-if="error.email" class="text-[11px] text-danger font-bold mt-1">{{ error.email }}</p>
         </div>
       </div>
 
@@ -149,10 +153,10 @@ function ulangi() {
           maxlength="500"
           placeholder="Tuliskan pertanyaan atau saran Anda dengan jelas…"
           class="w-full p-4 rounded-xl border bg-canvas text-xs text-ink-900 placeholder:text-ink-400 outline-none focus:border-forest-800 focus:ring-2 focus:ring-forest-800/20 resize-none transition-all"
-          :class="error.pesan ? 'border-danger-DEFAULT' : 'border-forest-900/15'"
+          :class="error.pesan ? 'border-danger' : 'border-forest-900/15'"
           @input="validasiPesan"
         ></textarea>
-        <p v-if="error.pesan" class="text-[11px] text-danger-DEFAULT font-bold mt-1">{{ error.pesan }}</p>
+        <p v-if="error.pesan" class="text-[11px] text-danger font-bold mt-1">{{ error.pesan }}</p>
       </div>
 
       <button

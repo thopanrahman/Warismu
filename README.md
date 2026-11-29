@@ -1,122 +1,115 @@
-# 🕌 WarisMu — Asisten Edukasi & Simulasi Waris Islam
+# WarisMu — Asisten Edukasi & Simulasi Waris Islam
 
-> Platform edukasi kewarisan Islam (faraid) berbasis web dengan pendekatan **Kalkulator Faraid Interaktif** dan **Konsultasi AI Berbasis Percakapan**.
-> Pengguna dapat menghitung bagian waris secara langsung melalui formulir terstruktur atau bercerita dalam bahasa natural → sistem mengekstraksi data keluarga → menanyakan yang kurang → menghitung secara deterministik → menampilkan hasil (rincian bagian + visualisasi proporsi + dalil + *disclaimer*).
+> Platform edukasi kewarisan Islam (*faraid*) berbasis web yang menggabungkan **Kalkulator Faraid Interaktif** dan **Konsultasi AI Berbasis Percakapan** dengan **satu mesin hitung Faraid deterministik terpadu**.
 
-**Tugas Proyek — Informatika.** Repo ini berisi **Frontend Vue 3** (`src/`) + **API Serverless** (`api/`). Mesin AI memakai rantai *fallback* **Gemini → DeepSeek (Zro) → OpenRouter → NVIDIA**; bila semuanya tidak bisa dihubungi atau database belum diisi, chatbot otomatis jatuh ke **mode mock** sehingga demo perkuliahan tidak pernah mati.
+**Tugas Proyek — Informatika (ITK).** Repository ini berisi **Frontend Vue 3** (`src/`), **API Serverless** (`api/`), **Skema & Migrasi PostgreSQL** (`db/`), serta **42 Automated Tests** (`tests/`). Mesin AI menggunakan rantai *fallback* **Gemini → DeepSeek (Zro) → OpenRouter → NVIDIA (fail-fast) → Mock** dengan label mode cadangan eksplisit agar aplikasi tetap stabil.
 
 ---
 
-## 👨‍💻 Developer
+## Developer
 - **Nama:** Thopan Rahman Hakim
 - **NIM:** 11241084
-- **Program Studi:** Informatika
-
----
-
-## 🔗 Live Demo & Repository
+- **Program Studi:** Informatika — Institut Teknologi Kalimantan
 - **Website (Vercel):** [https://warismu.vercel.app](https://warismu.vercel.app)
 - **GitHub Repo:** [https://github.com/thopanrahman/Warismu](https://github.com/thopanrahman/Warismu)
 
 ---
 
-## 🎨 Arah Desain (Modern Islamic Editorial & Anti-Slop)
-
-Sistem desain dibangun mengacu pada spesifikasi [docs/design/DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md) untuk menghindari tampilan antarmuka AI yang generik:
-- **Warna Brand:** Palet `forest-50…950` (dengan alias kompatibilitas `waris-50…950`, primary `forest-900` `#1d3e32`) dan aksen sekunder `sage-50…900`.
-- **Netral & Latar:** `canvas` `#fbfcf9` (Latar utama), `paper` `#f7faf7`, `cream` `#fdfdfb`, `surface` `#ffffff`, `ink` `#13251c` (Teks utama), serta aksen `dalil` `#b47a18` untuk kutipan ayat/syariat.
-- **Tipografi:** **Fraunces** (Editorial Serif) untuk judul/heading, **Plus Jakarta Sans** & **Nunito** (Sans-serif) untuk antarmuka/body, serta **Amiri** (Serif) untuk teks ayat Al-Qur'an.
-- **Aturan Ketat:** Layout wajib menggunakan *Flexbox/Grid Tailwind* (tidak menggunakan `<table>` untuk layout halaman).
+## Arah Desain (Modern Islamic Editorial & Anti-Slop)
+Mengacu pada [docs/design/DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md):
+- **Warna Brand:** `forest-900` `#1d3e32` (alias `waris-900`), `forest-950` `#0d231b`, `sage-500` `#728b6f`, latar `canvas` `#fbfcf9`, teks `ink-900` `#13251c`, aksen syariat `dalil-500` `#b47a18`, dan status `danger` `#b91c1c`.
+- **Tipografi:** **Fraunces** (Editorial Serif untuk heading), **Plus Jakarta Sans** (UI/body), dan **Amiri** (ayat Al-Qur'an).
+- **Kaidah:** 100% layout Flexbox/Grid Tailwind (tanpa `<table>` layout), aksesibel keyboard (`focus-visible`, modal `Escape`), dan bebas *AI Slop*.
 
 ---
 
-## ✨ Fitur Utama
-
-- **Kalkulator Faraid Interaktif (`/kalkulator`)**: Simulasi perhitungan waris instan di sisi klien dengan preset kasus nyata, pengurang harta (hutang, pemakaman, wasiat maks 1/3), visualisasi bar proporsi pembagian, tombol salin/cetak laporan, dan integrasi langsung ke Chat AI.
-- **Chatbot Konsultasi AI (`/chat`)**: Antarmuka percakapan dengan *sidebar* riwayat, pencarian sesi, *starter cards*, *bubble* chat interaktif, mode tanya-jawab fikih (Q&A), indikator *typing*, pelaporan jawaban AI, dan *fallback* mode offline (mock).
-- **Ekstraksi & Penjelasan AI Multi-Provider**: Rantai LLM di `api/lib/llmRouter.js` — **1. Gemini** (`gemini-3.5-flash-lite` → `gemini-flash-lite-latest`) → **2. DeepSeek via Zro** (`deepseek-v4.1-flash`) → **3. OpenRouter** (`openai/gpt-4o-mini`) → **4. NVIDIA** (`minimaxai/minimax-m3.1-flash`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `deepseek-ai/deepseek-v4.1-flash`) — hanya bertugas mengekstrak cerita user menjadi JSON dan menyusun narasi penjelasan dalil.
-- **Kalkulasi Faraid Deterministik**: Perhitungan pembagian waris tidak pernah diserahkan ke AI, melainkan dijalankan oleh mesin hitung deterministik di `api/lib/faraidhLokal.js` (backend) dan `src/lib/faraidhCalculator.js` (frontend) — lihat [Kredit & Atribusi](#-kredit--atribusi).
-- **Autentikasi & Migrasi Sesi Tamu (`/masuk`, `/daftar`)**: Terintegrasi dengan database Supabase (PostgreSQL) menggunakan `bcryptjs` dan JWT, lengkap dengan migrasi otomatis riwayat chat dari sesi tamu setelah login/registrasi.
-- **Pustaka Faraid (`/panduan`, `/panduan/:id`)**: 15 artikel edukasi fikih faraid dan KHI dengan filter kategori, kutipan dalil Arab, dan poin rangkuman.
-- **Halaman Lengkap (9 Rute)**: Beranda (`/`), Kalkulator Faraid (`/kalkulator`), Chat Konsultasi (`/chat`), Pustaka Panduan (`/panduan`), Detail Panduan (`/panduan/:id`), Tentang (`/tentang`), Kontak (`/kontak`), Daftar Akun (`/daftar`), dan Masuk (`/masuk`).
+## Fitur Utama
+- **Kalkulator Faraid Interaktif (`/kalkulator`):** Simulasi instan menggunakan solver terpadu (`api/lib/faraidhLokal.js`), 3 preset kasus nyata, 16 kontrol ahli waris (inti & sekunder), pengurang kewajiban (hutang, pemakaman, wasiat maks 1/3), bar proporsi, catatan kasus khusus (*Aul*, *Radd*, *Gharrawain*, *Musytarakah*), daftar ahli waris terhalang (*mahjub*), salin, cetak, dan integrasi "Tanya AI".
+- **Chatbot Konsultasi AI Hybrid (`/chat`):** Percakapan natural, kartu pelengkap data interaktif 4-bagian, mode Q&A fikih, sidebar riwayat tersimpan & pencarian, tombol salin & lapor jawaban, serta fallback mode cadangan berlabel jelas.
+- **Mesin Faraid Deterministik Terpadu (*Single Source of Truth*):** Seluruh kalkulasi backend (`/api/chat`) dan frontend (`/kalkulator`) dijalankan oleh [api/lib/faraidhLokal.js](api/lib/faraidhLokal.js) — AI tidak pernah menghitung atau mengubah angka pembagian.
+- **Resiliensi Multi-LLM (`api/lib/llmRouter.js`):** Fallback otomatis **Gemini → DeepSeek (Zro) → OpenRouter → NVIDIA (fail-fast ≤12s) → Mock**, pagu total 60 detik, lengkap dengan guard pencegahan salah penempatan kunci API.
+- **Autentikasi Dual-Token & Keamanan (`/daftar`, `/masuk`, `/verifikasi-email`, `/lupa-password`, `/reset-password`):**
+  - Verifikasi email wajib sebelum login (token 256-bit hash SHA-256, TTL 24 jam, *single-use*, resend cooldown 60 detik).
+  - Short-lived Access Token JWT HS256 (15 menit, disimpan di memori JS — bukan `localStorage`) + Long-lived Refresh Token (7 hari, cookie `HttpOnly; SameSite=Lax; Path=/api/auth`, rotasi atomik dalam transaksi SQL `BEGIN/COMMIT`, deteksi *token reuse* per `family_id`, proteksi CSRF *same-origin*).
+  - Reset password berbasis tautan email (TTL 45 menit, mencabut seluruh sesi perangkat, tanpa *auto-login*).
+  - Rate limiting sliding-window berbasis PostgreSQL `auth_rate_limits` (+ fallback memori).
+  - Migrasi otomatis sesi chat tamu (`migrasiSesiTamu`) saat login pertama kali setelah verifikasi.
+- **Pustaka Faraid (`/panduan`, `/panduan/:id`):** 15 artikel edukasi fikih faraid & KHI dengan filter kategori dan dalil Arab.
+- **12 Rute Halaman:** `/`, `/kalkulator`, `/chat`, `/panduan`, `/panduan/:id`, `/tentang`, `/kontak`, `/daftar`, `/masuk`, `/verifikasi-email`, `/lupa-password`, `/reset-password`.
 
 ---
 
-## 📁 Struktur Direktori
-
+## Struktur Direktori
 ```text
 warismu/
-├── .ai/                          # Konteks arsitektur khusus LLM (.ai/CONTEXT.md)
-├── api/                          # Vercel Serverless Functions (Backend API)
-│   ├── auth/                     # Endpoint POST /api/auth/login & /api/auth/register
-│   ├── lib/                      # Modul db, auth JWT, faraidh, faraidhLokal, llmRouter
-│   ├── chat.js                   # Orkestrator hybrid POST /api/chat
-│   ├── laporan.js                # Endpoint POST /api/laporan
-│   └── riwayat.js                # Endpoint GET/POST/DELETE /api/riwayat
-├── db/                           # Skema database PostgreSQL Supabase (db/schema.sql)
-├── docs/                         # Dokumentasi proyek, desain, referensi & audit
-│   ├── design/DESIGN_SYSTEM.md   # Spesifikasi sistem desain utama
-│   ├── maintenance/              # Laporan audit repository & migration manifest
-│   ├── references/               # Struktur bab buku referensi Fikih Faraidh
-│   └── CHANGELOG.md              # Catatan perubahan & perbaikan peer testing
-├── public/                       # Aset statis publik (favicon, gambar artikel panduan)
-├── src/                          # Kode sumber Frontend Vue 3
-│   ├── assets/                   # Aset ter-bundle (logo-waris-mu.png)
-│   ├── components/               # Komponen UI Vue (13 komponen aktif)
-│   ├── data/                     # Data artikel Pustaka Faraid (panduan.js)
-│   ├── lib/                      # Utilitas auth klien (akun.js) & kalkulator (faraidhCalculator.js)
-│   ├── pages/                    # 9 halaman rute Vue Router
-│   ├── router/                   # Konfigurasi Vue Router (Hash Mode)
-│   └── styles/                   # Styling utama Tailwind CSS (main.css)
-├── index.html                    # Entrypoint HTML aplikasi
-├── tailwind.config.js            # Konfigurasi token warna & tipografi Tailwind
-├── vercel.json                   # Konfigurasi Vercel Serverless & SPA rewrite
-└── vite.config.js                # Konfigurasi Vite + plugin middleware API lokal dev
+├── .ai/CONTEXT.md                # Konteks arsitektur & invariant proyek
+├── api/                          # Vercel Serverless Functions (Node.js ESM — 6 fungsi)
+│   ├── auth/
+│   │   ├── [action].js           # Router terpadu 8 endpoint /api/auth/*
+│   │   ├── login.js              # Wrapper delegasi -> [action].js
+│   │   └── register.js           # Wrapper delegasi -> [action].js
+│   ├── lib/
+│   │   ├── auth.js               # JWT HS256 (15m), SHA-256 hash, validasi email & password
+│   │   ├── cookies.js            # Helper Cookie HttpOnly (warismu_rt)
+│   │   ├── db.js                 # Singleton pg.Pool + helper transaksi atomik dalamTransaksi()
+│   │   ├── faraidh.js            # Wrapper validasi 23 ahli waris & delegasi ke faraidhLokal.js
+│   │   ├── faraidhLokal.js       # Mesin hitung Faraid deterministik terpadu (Single Source of Truth)
+│   │   ├── llmRouter.js          # Router Multi-LLM fallback + fail-fast + mock fallback
+│   │   ├── mailer.js             # Adapter email transaksional (Brevo -> Resend -> Console)
+│   │   └── rateLimit.js          # Sliding-window rate limiter PostgreSQL + fallback memori
+│   ├── chat.js                   # POST /api/chat (orkestrator hybrid & Q&A fikih)
+│   ├── laporan.js                # POST /api/laporan (pelaporan jawaban AI)
+│   └── riwayat.js                # GET/POST/DELETE /api/riwayat (riwayat sesi chat terisolasi)
+├── db/
+│   ├── schema.sql                # Skema PostgreSQL lengkap D1-D8
+│   └── migrations/
+│       ├── 001_auth_enhancement.sql
+│       ├── 001_auth_enhancement_rollback.sql
+│       └── 002_rls_and_indexes.sql
+├── docs/                         # Arsitektur, Design System, Testing, Maintenance, & Audit Readiness
+├── public/                       # Aset statis publik (favicon, 15 cover artikel panduan)
+├── src/                          # Frontend SPA Vue 3 (13 komponen, 12 halaman rute)
+└── tests/                        # 42 Automated Tests (faraid.golden, auth, ai-chat)
 ```
 
 ---
 
-## 🛠️ Teknologi yang Digunakan
+## Instalasi, Migrasi Database, & Deployment
 
-| Kategori | Teknologi |
-|---|---|
-| **Frontend** | Vue 3 (Composition API), Vue Router (Hash Mode), Vite |
-| **Styling** | Tailwind CSS, PostCSS, Font Awesome Free |
-| **Backend / API** | Vercel Serverless Functions (Node.js ESM) + Vite Local Dev Middleware |
-| **Database** | PostgreSQL (Supabase Transaction Pooler) via `pg` (`node-postgres`) |
-| **AI Engine** | Gemini → DeepSeek (Zro) → OpenRouter → NVIDIA (fallback berantai, REST Fetch) |
-| **Autentikasi** | JWT (`jsonwebtoken`) & `bcryptjs` |
+### 1. Pengembangan Lokal
+```bash
+npm install
+cp .env.example .env.local
+```
+Isi `.env.local` (jangan pernah commit file ini):
+- Wajib untuk Database & Auth: `DATABASE_URL` (Supabase pooler port `6543` + `?pgbouncer=true`), `JWT_SECRET` (string acak ≥32 karakter), `APP_BASE_URL=http://localhost:5173`.
+- Opsional Email: `EMAIL_PROVIDER=brevo` + `BREVO_API_KEY` (bila kosong saat lokal, tautan verifikasi/reset otomatis dicetak ke terminal).
+- LLM Fallback: `LLM_PROVIDER_ORDER=gemini,deepseek,openrouter,nvidia`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`.
+
+Jalankan server lokal (wajib gunakan `npm run dev`, bukan `npm run preview`, agar middleware API lokal aktif):
+```bash
+npm run dev
+```
+
+### 2. Migrasi Database Supabase
+Jalankan berurutan di **Supabase SQL Editor** (semua idempotent / aman dijalankan ulang):
+1. `db/schema.sql` (untuk database baru) **atau** `db/migrations/001_auth_enhancement.sql` (untuk upgrade database lama; rollback tersedia di `db/migrations/001_auth_enhancement_rollback.sql`).
+2. `db/migrations/002_rls_and_indexes.sql` (mengaktifkan RLS ketat pada tabel D1–D8, indeks kinerja, dan fungsi pembersihan retensi 12 bulan `bersihkan_data_kedaluwarsa()`).
+
+### 3. Pengujian & Build Produksi
+```bash
+npm test          # Menjalankan 42 unit & integration tests (Faraid, Auth/Security, AI Fallback)
+npm run build     # Verifikasi bundle produksi Vite ke dist/
+```
+
+### 4. Deployment ke Vercel
+1. Pastikan seluruh variabel pada `.env.example` telah diisi di **Vercel Project Settings → Environment Variables** (`APP_BASE_URL=https://warismu.vercel.app`, `BREVO_API_KEY`, `OPENROUTER_API_KEY`, `LLM_PROVIDER_ORDER=gemini,deepseek,openrouter,nvidia`, dll.).
+2. Pastikan migrasi SQL `001` & `002` sudah dijalankan di Supabase.
+3. Push ke branch `main` GitHub untuk memicu auto-deploy Vercel.
 
 ---
 
-## 🙏 Kredit & Atribusi
-
-**Algoritma pembagian waris pada WarisMu bukan karya penulis.** Mesin hitung di
-`api/lib/faraidhLokal.js` (dan adaptasi klien di `src/lib/faraidhCalculator.js`) adalah port JavaScript dari proyek open source berikut:
-
-- **Faraidh-API** oleh [alamrumambi](https://github.com/alamrumambi)
-  — [github.com/alamrumambi/Faraidh-API](https://github.com/alamrumambi/Faraidh-API)
-  Berkas sumber yang diadaptasi: `Models/solvingModel.js`, `Models/beneficiaryModel.js`,
-  `helpers/dataIndex.js`, dan `helpers/kpk.js`.
-
-Repo aslinya **tidak menyertakan berkas lisensi**. Atribusi ini ditulis sebagai bentuk
-penghargaan dan kejujuran akademik. Bila proyek ini dipublikasikan atau dinilai secara
-formal, harap konfirmasi lebih dulu ke pemilik repo atau cantumkan sumbernya secara
-eksplisit di laporan.
-
-Perubahan yang dilakukan saat porting pada `api/lib/faraidhLokal.js` (tidak mengubah hasil pembagian):
-
-1. Diubah ke ESM dan `console.log` dihapus.
-2. `haveDaughterAndGrand()` memakai penyebut cucu perempuan (`cP`). Sumber asli memakai
-   `aP` sehingga melempar `TypeError` saat kasus hanya punya cucu perempuan tanpa anak
-   perempuan.
-3. Penerima tanpa jumlah orang (`dzawil_arhaam`) memakai `1` agar `dana_per_orang`
-   tidak bernilai `NaN`.
-
-Kredit materi, aset, dan tipografi:
-
-- Materi artikel pada Pustaka Faraid diringkas dari buku *"Fikih Faraidh: Teknik Penyelesaian Kasus Waris"* karya **Dr. Khairuddin, M.Ag** (Sahifah, 2020) dan dilengkapi rujukan Kompilasi Hukum Islam (KHI).
-- Gambar pada halaman Panduan berasal dari [Unsplash](https://unsplash.com) dan dipakai
-  sesuai [Unsplash License](https://unsplash.com/license).
-- Tipografi **Fraunces**, **Plus Jakarta Sans**, **Nunito**, dan **Amiri** dari [Google Fonts](https://fonts.google.com),
-  dilisensikan di bawah SIL Open Font License.
+## Kredit & Atribusi
+- Struktur model 23 ahli waris & keluaran `PenerimaWaris` diadaptasi dari proyek open source **[Faraidh-API](https://github.com/alamrumambi/Faraidh-API)** oleh [alamrumambi](https://github.com/alamrumambi), kemudian direfaktorisasi menjadi solver deterministik terpadu WarisMu yang selaras dengan QS. An-Nisa (11, 12, 176), KHI Buku II (Pasal 171–193), dan buku *"Fikih Faraidh"* karya Dr. Khairuddin, M.Ag.
+- Gambar cover Pustaka Faraid bersumber dari [Unsplash](https://unsplash.com) ([Unsplash License](https://unsplash.com/license)).
+- Tipografi **Fraunces**, **Plus Jakarta Sans**, **Nunito**, dan **Amiri** dari [Google Fonts](https://fonts.google.com) (SIL Open Font License).

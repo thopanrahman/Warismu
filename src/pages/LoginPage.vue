@@ -1,22 +1,61 @@
 <script setup>
-import { ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { computed, onUnmounted, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { migrasiSesiTamu, simpanLogin } from '../lib/akun.js'
 import BrandLogo from '../components/BrandLogo.vue'
 
+const route = useRoute()
 const router = useRouter()
-const email = ref('')
+const email = ref(String(route.query.email || ''))
 const password = ref('')
 const lihatSandi = ref(false)
 const galat = ref('')
 const sibuk = ref(false)
 
+// Penanganan khusus bila login ditolak karena email belum diverifikasi (HTTP 403)
+const butuhVerifikasi = ref(false)
+const emailBelumVerifikasi = ref('')
+const sedangKirimUlang = ref(false)
+const pesanInfo = ref('')
+const cooldownDetik = ref(0)
+let timerCooldown = null
+
+// Notifikasi sukses jika diarahkan dari halaman Verifikasi Email atau Reset Password
+const infoDariQuery = computed(() => {
+  if (route.query.verified === '1') {
+    return 'Email Anda berhasil diverifikasi. Silakan masuk menggunakan akun Anda.'
+  }
+  if (route.query.reset === '1') {
+    return 'Password baru berhasil disimpan dan seluruh sesi lama telah dicabut. Silakan masuk.'
+  }
+  return ''
+})
+
 const BATAS_WAKTU_API = 10_000
 const PESAN_KONEKSI = 'Gagal terhubung ke server. Coba lagi nanti.'
 
+function mulaiCooldown(detik = 60) {
+  cooldownDetik.value = detik
+  clearInterval(timerCooldown)
+  timerCooldown = setInterval(() => {
+    if (cooldownDetik.value > 1) {
+      cooldownDetik.value -= 1
+    } else {
+      cooldownDetik.value = 0
+      clearInterval(timerCooldown)
+    }
+  }, 1000)
+}
+
+onUnmounted(() => clearInterval(timerCooldown))
+
 async function masuk() {
   galat.value = ''
-  if (!/.+@.+\..+/.test(email.value) || !password.value) {
+  pesanInfo.value = ''
+  butuhVerifikasi.value = false
+
+  const emailBersih = email.value.trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailBersih) || !password.value) {
     galat.value = 'Silakan isi alamat email yang valid dan password.'
     return
   }
@@ -28,8 +67,9 @@ async function masuk() {
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: email.value.trim(), password: password.value }),
+      body: JSON.stringify({ email: emailBersih, password: password.value }),
       signal: kendali.signal,
     })
 
@@ -41,13 +81,21 @@ async function masuk() {
     }
 
     if (!res.ok) {
-      if (res.status >= 500) throw new Error(PESAN_KONEKSI)
+      if (res.status === 403 && data.code === 'EMAIL_NOT_VERIFIED') {
+        butuhVerifikasi.value = true
+        emailBelumVerifikasi.value = data.email || emailBersih
+        galat.value = data.error || 'Email Anda belum diverifikasi.'
+        return
+      }
+      if (res.status >= 500) throw new Error(data.error || PESAN_KONEKSI)
       throw new Error(data.error || 'Gagal masuk akun, periksa kembali email & password.')
     }
-    if (!data.token || !data.user) throw new Error(PESAN_KONEKSI)
 
-    simpanLogin(data.token, data.user)
-    await migrasiSesiTamu(data.token)
+    const tokenMasuk = data.accessToken || data.token
+    if (!tokenMasuk || !data.user) throw new Error(PESAN_KONEKSI)
+
+    simpanLogin(tokenMasuk, data.user)
+    await migrasiSesiTamu(tokenMasuk)
     router.push('/chat')
   } catch (e) {
     const gagalKoneksi =
@@ -56,6 +104,37 @@ async function masuk() {
   } finally {
     clearTimeout(batas)
     sibuk.value = false
+  }
+}
+
+async function kirimUlangVerifikasi() {
+  const target = emailBelumVerifikasi.value || email.value.trim().toLowerCase()
+  if (!target || sedangKirimUlang.value || cooldownDetik.value > 0) return
+
+  sedangKirimUlang.value = true
+  pesanInfo.value = ''
+
+  try {
+    const res = await fetch('/api/auth/resend-verification', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: target }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      if (res.status === 429 && data.retryAfterSeconds) {
+        mulaiCooldown(data.retryAfterSeconds)
+      }
+      galat.value = data.error || 'Gagal mengirim ulang email verifikasi.'
+      return
+    }
+    galat.value = ''
+    pesanInfo.value = data.message || 'Tautan verifikasi baru telah dikirim ke email Anda.'
+    mulaiCooldown(data.cooldownSeconds || 60)
+  } catch {
+    galat.value = PESAN_KONEKSI
+  } finally {
+    sedangKirimUlang.value = false
   }
 }
 </script>
@@ -69,6 +148,15 @@ async function masuk() {
         <p class="text-xs text-ink-500 mt-1">
           Akses riwayat konsultasi dan perhitungan waris Anda
         </p>
+      </div>
+
+      <!-- Banner Sukses Verifikasi / Reset Password -->
+      <div
+        v-if="infoDariQuery || pesanInfo"
+        class="mb-4 text-xs font-bold text-forest-900 bg-forest-50 border border-forest-900/15 rounded-xl px-4 py-3 flex items-start gap-2.5"
+      >
+        <i class="fa-solid fa-circle-check text-forest-700 mt-0.5 shrink-0"></i>
+        <span>{{ pesanInfo || infoDariQuery }}</span>
       </div>
 
       <form class="space-y-4" @submit.prevent="masuk">
@@ -87,9 +175,17 @@ async function masuk() {
         </div>
 
         <div>
-          <label for="loginPassword" class="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1.5">
-            Password
-          </label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="loginPassword" class="block text-xs font-bold uppercase tracking-wider text-ink-700">
+              Password
+            </label>
+            <RouterLink
+              to="/lupa-password"
+              class="text-xs font-bold text-forest-800 hover:text-forest-950 hover:underline"
+            >
+              Lupa password?
+            </RouterLink>
+          </div>
           <div class="relative">
             <input
               id="loginPassword"
@@ -111,13 +207,33 @@ async function masuk() {
         </div>
 
         <!-- Error notification -->
-        <p
+        <div
           v-if="galat"
-          class="text-xs font-bold text-danger-DEFAULT bg-danger-soft border border-danger-DEFAULT/20 rounded-xl px-4 py-2.5 flex items-center gap-2"
+          class="text-xs font-bold text-danger bg-danger-soft border border-danger/20 rounded-xl px-4 py-3 space-y-2.5"
         >
-          <i class="fa-solid fa-circle-exclamation shrink-0"></i>
-          <span>{{ galat }}</span>
-        </p>
+          <div class="flex items-start gap-2">
+            <i class="fa-solid fa-circle-exclamation shrink-0 mt-0.5"></i>
+            <span>{{ galat }}</span>
+          </div>
+
+          <button
+            v-if="butuhVerifikasi"
+            type="button"
+            :disabled="sedangKirimUlang || cooldownDetik > 0"
+            class="w-full h-9 rounded-lg bg-white text-forest-900 border border-forest-900/20 text-xs font-bold hover:bg-forest-50 transition-all disabled:opacity-50 flex items-center justify-center gap-1.5"
+            @click="kirimUlangVerifikasi"
+          >
+            <i v-if="sedangKirimUlang" class="fa-solid fa-circle-notch fa-spin text-xs"></i>
+            <i v-else class="fa-solid fa-paper-plane text-xs"></i>
+            <span>
+              {{
+                cooldownDetik > 0
+                  ? `Kirim Ulang Email (${cooldownDetik}d)`
+                  : 'Kirim Ulang Tautan Verifikasi'
+              }}
+            </span>
+          </button>
+        </div>
 
         <button
           type="submit"

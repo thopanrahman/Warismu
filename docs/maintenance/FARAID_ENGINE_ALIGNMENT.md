@@ -1,7 +1,11 @@
 # Analisis Perbandingan & Rancangan Penyelarasan Mesin Hitung Faraid (L-01)
 
 - **Proyek:** WarisMu — Asisten Edukasi & Simulasi Waris Islam
-- **Status:** **ANALISIS & RANCANGAN PENYELARASAN (ALGORITMA BELUM DIUBAH)**
+- **Status:** **SELESAI DIIMPLEMENTASIKAN & TERVERIFIKASI OTOMATIS (26/26 GOLDEN TESTS PASS)**
+  - `api/lib/faraidhLokal.js` telah direfaktor menjadi *Single Deterministic Solver Engine*.
+  - `src/lib/faraidhCalculator.js` kini mengimpor langsung `hitungFaraidDetail()` dari `../../api/lib/faraidhLokal.js` sehingga paritas backend-frontend terjamin 100%.
+  - Ke-4 kontrol ahli waris sekunder tambahan (`ibu_kakek`, `saudara_tiri_seayah`, `saudari_seayah`, `saudara_saudari_tiri_seibu`) telah ditampilkan di `src/components/KalkulatorFaraid.vue`, serta panel *Kasus Khusus* & *Ahli Waris Terhalang (Mahjub)* ditampilkan di `src/components/HasilPerhitungan.vue`.
+  - Seluruh 26 skenario uji otomatis lulus di `tests/faraid.golden.test.js` (`npm test`).
 - **Berkas yang Dibandingkan:**
   1. **Mesin Backend (Chat AI):** [api/lib/faraidhLokal.js](file:///D:/Kuliah/SEMESTER%205/PROJECT/warismu/api/lib/faraidhLokal.js) (1.081 baris, port langsung `alamrumambi/Faraidh-API`).
   2. **Mesin Frontend (Kalkulator Interaktif):** [src/lib/faraidhCalculator.js](file:///D:/Kuliah/SEMESTER%205/PROJECT/warismu/src/lib/faraidhCalculator.js) (724 baris, implementasi berbasis `checkAshabulFurud()` & `distribusiAshabah()`).
