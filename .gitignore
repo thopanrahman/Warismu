@@ -19,6 +19,8 @@ dist-ssr/
 .env.local
 .env.*.local
 *.pem
+*.crt
+*.cer
 
 # Editor directories and files
 .vscode/*

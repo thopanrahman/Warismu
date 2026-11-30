@@ -39,7 +39,15 @@ import {
 } from '../api/laporan.js'
 import { buatHandlerAuth } from '../api/auth/[action].js'
 import { buatAccessToken, konfigurasiKurang } from '../lib/auth.js'
-import { buatOpsiPool, dapatkanPool, konfigurasiSslDb, sanitasiPesanDb, tutupPool } from '../lib/db.js'
+import {
+  bersihkanParamSslUrl,
+  buatOpsiPool,
+  dapatkanPool,
+  konfigurasiSslDb,
+  sanitasiPesanDb,
+  tutupPool,
+} from '../lib/db.js'
+import pg from 'pg'
 import { ekstrakData, mockQnAResponse, mockResponse, sanitasiTeksLogLlm } from '../lib/llmRouter.js'
 import { pilihProviderEmail } from '../lib/mailer.js'
 import { bersihkanMemoriRateLimit, RateLimitUnavailableError } from '../lib/rateLimit.js'
@@ -399,11 +407,33 @@ test('R6B-04 (F6-M03): lib/db.js mengatur pool/query timeouts, allowExitOnIdle, 
       assert.equal(opsi.query_timeout, 15_000)
       assert.equal(opsi.allowExitOnIdle, true)
 
-      // Verifikasi mode TLS ketat dengan CA kustom maupun flag eksplisit
-      process.env.DB_SSL_CA = '-----BEGIN CERTIFICATE-----\\nMOCK\\n-----END CERTIFICATE-----'
+      // Verifikasi mode TLS ketat dengan CA kustom (escaped \n, quoted, base64 PEM) & fail-closed untuk CA rusak
+      const pemContoh = '-----BEGIN CERTIFICATE-----\nMOCKCERTDATA\n-----END CERTIFICATE-----'
+      process.env.DB_SSL_CA = `"${pemContoh.replace(/\n/g, '\\n')}"`
       const sslCa = konfigurasiSslDb()
       assert.equal(sslCa.rejectUnauthorized, true)
-      assert.ok(sslCa.ca.includes('\nMOCK\n'))
+      assert.ok(sslCa.ca.includes('-----BEGIN CERTIFICATE-----\nMOCKCERTDATA\n-----END CERTIFICATE-----'))
+
+      // Base64-encoded PEM
+      process.env.DB_SSL_CA = Buffer.from(pemContoh, 'utf8').toString('base64')
+      const sslBase64 = konfigurasiSslDb()
+      assert.equal(sslBase64.rejectUnauthorized, true)
+      assert.ok(sslBase64.ca.includes('MOCKCERTDATA'))
+
+      // Pastikan pg tidak menimpa ssl.ca saat DATABASE_URL memiliki ?sslmode=require&pgbouncer=true
+      const urlDenganSslMode =
+        'postgresql://postgres:rahasia@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=require'
+      const opsiStrict = buatOpsiPool(urlDenganSslMode)
+      assert.equal(opsiStrict.connectionString.includes('sslmode='), false)
+      assert.equal(opsiStrict.connectionString.includes('pgbouncer=true'), true)
+      assert.equal(bersihkanParamSslUrl(urlDenganSslMode).includes('sslmode='), false)
+      const klienPg = new pg.Client(opsiStrict)
+      assert.equal(klienPg.ssl.rejectUnauthorized, true, 'pg.Client wajib mempertahankan rejectUnauthorized: true')
+      assert.ok(String(klienPg.ssl.ca || '').includes('MOCKCERTDATA'), 'pg.Client wajib mempertahankan CA dari DB_SSL_CA')
+
+      // Fail-closed: DB_SSL_CA korup/bukan PEM wajib lempar error (TIDAK boleh fallback ke rejectUnauthorized: false)
+      process.env.DB_SSL_CA = 'ini-bukan-sertifikat-pem-yang-valid'
+      assert.throws(() => konfigurasiSslDb(), /DB_SSL_CA tidak valid/)
 
       delete process.env.DB_SSL_CA
       process.env.DB_SSL_REJECT_UNAUTHORIZED = 'true'
