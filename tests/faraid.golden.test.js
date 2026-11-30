@@ -14,8 +14,8 @@
 // ============================================================================
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hitungFaraidDetail, hitungFaraidLokal } from '../api/lib/faraidhLokal.js'
-import { hitungFaraid } from '../api/lib/faraidh.js'
+import { hitungFaraidDetail, hitungFaraidLokal } from '../lib/faraidhLokal.js'
+import { hitungFaraid } from '../lib/faraidh.js'
 import { CONTOH_SKENARIO, hitungFaraidKomprehensif } from '../src/lib/faraidhCalculator.js'
 import { hitungTirkah } from '../api/chat.js'
 

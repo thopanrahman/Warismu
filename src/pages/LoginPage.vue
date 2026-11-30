@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { migrasiSesiTamu, simpanLogin } from '../lib/akun.js'
+import { ruteRedirectAman } from '../lib/routeGuard.js'
 import BrandLogo from '../components/BrandLogo.vue'
 
 const route = useRoute()
@@ -96,7 +97,7 @@ async function masuk() {
 
     simpanLogin(tokenMasuk, data.user)
     await migrasiSesiTamu(tokenMasuk)
-    router.push('/chat')
+    router.push(ruteRedirectAman(route.query.redirect, '/chat'))
   } catch (e) {
     const gagalKoneksi =
       e?.name === 'AbortError' || e?.name === 'TypeError' || e?.message === PESAN_KONEKSI
@@ -113,12 +114,15 @@ async function kirimUlangVerifikasi() {
 
   sedangKirimUlang.value = true
   pesanInfo.value = ''
+  const kendali = new AbortController()
+  const batas = setTimeout(() => kendali.abort(), BATAS_WAKTU_API)
 
   try {
     const res = await fetch('/api/auth/resend-verification', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: target }),
+      signal: kendali.signal,
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
@@ -134,6 +138,7 @@ async function kirimUlangVerifikasi() {
   } catch {
     galat.value = PESAN_KONEKSI
   } finally {
+    clearTimeout(batas)
     sedangKirimUlang.value = false
   }
 }

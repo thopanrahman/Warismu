@@ -13,9 +13,9 @@ import {
   validasiEmail,
   validasiPassword,
   verifikasiAccessToken,
-} from '../api/lib/auth.js'
-import { ambilCookie, buatCookieRefresh, hapusCookieRefresh } from '../api/lib/cookies.js'
-import { bersihkanMemoriRateLimit } from '../api/lib/rateLimit.js'
+} from '../lib/auth.js'
+import { ambilCookie, buatCookieRefresh, hapusCookieRefresh } from '../lib/cookies.js'
+import { bersihkanMemoriRateLimit } from '../lib/rateLimit.js'
 import { buatHandlerAuth } from '../api/auth/[action].js'
 import { buatHandlerRiwayat } from '../api/riwayat.js'
 import { buatHandlerLaporan } from '../api/laporan.js'
@@ -42,13 +42,19 @@ function buatDatabaseTiruan() {
       throw new Error('USE_MEMORY_RATE_LIMIT')
     }
 
-    // 1. SELECT user by email
-    if (q.startsWith('SELECT') && q.includes('FROM users WHERE email = $1')) {
-      const email = params[0]
+    // 1. SELECT user by email (case-insensitive via lower(email))
+    if (q.startsWith('SELECT') && q.includes('FROM users WHERE lower(email) = $1')) {
+      const email = String(params[0] ?? '').toLowerCase()
       for (const u of users.values()) {
-        if (u.email === email) return { rowCount: 1, rows: [{ ...u }] }
+        if (String(u.email ?? '').toLowerCase() === email) return { rowCount: 1, rows: [{ ...u }] }
       }
       return { rowCount: 0, rows: [] }
+    }
+
+    // 1b. SELECT user by id (mis. lock FOR UPDATE di resend-verification)
+    if (q.startsWith('SELECT') && q.includes('FROM users WHERE id = $1')) {
+      const u = users.get(params[0])
+      return u ? { rowCount: 1, rows: [{ ...u }] } : { rowCount: 0, rows: [] }
     }
 
     // 2. INSERT INTO users
@@ -94,12 +100,20 @@ function buatDatabaseTiruan() {
       return { rowCount: 1, rows: [baris] }
     }
 
-    // 4. SELECT FROM auth_tokens
-    if (q.includes('FROM auth_tokens WHERE token_hash = $1')) {
+    // 4. SELECT FROM auth_tokens (dengan atau tanpa JOIN users)
+    if (q.includes('FROM auth_tokens') && (q.includes('token_hash = $1'))) {
       const tokenHash = params[0]
       const purpose = q.includes("'email_verification'") ? 'email_verification' : 'password_reset'
       for (const t of authTokens.values()) {
         if (t.token_hash === tokenHash && t.purpose === purpose) {
+          if (q.includes('JOIN users')) {
+            const u = users.get(t.user_id)
+            if (!u) return { rowCount: 0, rows: [] }
+            return {
+              rowCount: 1,
+              rows: [{ ...t, status: u.status, email_verified_at: u.email_verified_at }],
+            }
+          }
           return { rowCount: 1, rows: [{ ...t }] }
         }
       }
@@ -140,15 +154,15 @@ function buatDatabaseTiruan() {
       return { rowCount: count, rows: [] }
     }
 
-    // 6. UPDATE users SET status = 'active' (verifikasi email)
+    // 6. UPDATE users SET status = 'active' (verifikasi email — tolak akun suspended)
     if (q.startsWith("UPDATE users SET status = 'active'")) {
       const userId = params[0]
       const u = users.get(userId)
-      if (!u) return { rowCount: 0, rows: [] }
+      if (!u || u.status === 'suspended') return { rowCount: 0, rows: [] }
       u.status = 'active'
       u.email_verified_at = u.email_verified_at || new Date().toISOString()
       u.updated_at = new Date().toISOString()
-      return { rowCount: 1, rows: [u] }
+      return { rowCount: 1, rows: [{ id: u.id }] }
     }
 
     // 7. UPDATE users SET password_hash = $2 (reset password — wajib akun active & terverifikasi)
@@ -221,16 +235,17 @@ function buatDatabaseTiruan() {
       return { rowCount: count, rows: [] }
     }
 
-    // 11. UPDATE auth_sessions (rotation by id)
+    // 11. UPDATE auth_sessions (rotation kondisional by id AND revoked_at IS NULL)
     if (q.includes("revoke_reason = 'rotation'")) {
       const [sessionId, replacedById] = params
       const s = authSessions.get(sessionId)
-      if (s) {
+      if (s && !s.revoked_at) {
         s.revoked_at = new Date().toISOString()
         s.revoke_reason = 'rotation'
         s.replaced_by_id = replacedById
+        return { rowCount: 1, rows: [{ id: s.id }] }
       }
-      return { rowCount: s ? 1 : 0, rows: [] }
+      return { rowCount: 0, rows: [] }
     }
 
     // 12. UPDATE auth_sessions (expired by id)
@@ -244,7 +259,7 @@ function buatDatabaseTiruan() {
       return { rowCount: s ? 1 : 0, rows: [] }
     }
 
-    // 13. UPDATE auth_sessions (logout by token_hash)
+    // 13. UPDATE auth_sessions (logout by token_hash atau sid+user_id)
     if (q.includes('WHERE token_hash = $1')) {
       const tokenHash = params[0]
       let count = 0
@@ -256,6 +271,16 @@ function buatDatabaseTiruan() {
         }
       }
       return { rowCount: count, rows: [] }
+    }
+    if (q.startsWith('UPDATE auth_sessions') && q.includes('WHERE id = $1 AND user_id = $2')) {
+      const [sid, uid] = params
+      const s = authSessions.get(sid)
+      if (s && s.user_id === uid) {
+        s.revoked_at = s.revoked_at || new Date().toISOString()
+        s.revoke_reason = s.revoke_reason || 'logout'
+        return { rowCount: 1, rows: [] }
+      }
+      return { rowCount: 0, rows: [] }
     }
 
     // 14. UPDATE auth_sessions (password_reset by user_id)
@@ -368,6 +393,13 @@ test('WB-AUTH-06: Verifikasi JWT menolak algoritma non-HS256 dan token kedaluwar
   })
   assert.equal(verifikasiAccessToken(tokenHs384), null)
 
+  // Token JWT kedaluwarsa (exp di masa lalu) wajib ditolak (M-06)
+  const tokenExpired = jwt.sign({ uid: 'u-1', email: 'a@b.com', sid: 's-1' }, process.env.JWT_SECRET, {
+    algorithm: 'HS256',
+    expiresIn: '-5s',
+  })
+  assert.equal(verifikasiAccessToken(tokenExpired), null)
+
   // Header Authorization Bearer
   const dariReq = penggunaDariPermintaan({
     headers: { authorization: `Bearer ${tokenValid}` },
@@ -381,7 +413,7 @@ test('WB-AUTH-05b: Helper Cookie HttpOnly menyertakan atribut keamanan yang tepa
 
   const setCookie = buatCookieRefresh('tokenbaru', reqProd, 604800)
   assert.ok(setCookie.includes('HttpOnly'))
-  assert.ok(setCookie.includes('SameSite=Lax'))
+  assert.ok(setCookie.includes('SameSite=Strict'))
   assert.ok(setCookie.includes('Path=/api/auth'))
   assert.ok(setCookie.includes('Secure'))
 
@@ -755,6 +787,27 @@ test('WB-AUTH-05: Atomisitas transaksi SQL rotasi refresh token melakukan ROLLBA
       try {
         return await fn(async (sql, params) => {
           const q = sql.replace(/\s+/g, ' ').trim()
+          if (q.includes('FROM auth_sessions s JOIN users u')) {
+            const tokenHash = params[0]
+            for (const s of db.authSessions.values()) {
+              if (s.token_hash === tokenHash) {
+                const u = db.users.get(s.user_id)
+                return {
+                  rowCount: 1,
+                  rows: [
+                    {
+                      ...s,
+                      nama: u.nama,
+                      email: u.email,
+                      status: u.status,
+                      email_verified_at: u.email_verified_at,
+                    },
+                  ],
+                }
+              }
+            }
+            return { rowCount: 0, rows: [] }
+          }
           if (q.startsWith('INSERT INTO auth_sessions')) {
             const id = crypto.randomUUID()
             db.authSessions.set(id, { id, user_id: params[0], family_id: params[1], token_hash: params[2] })
@@ -810,9 +863,43 @@ test('WB-AUTH-05c: Proteksi CSRF same-origin menolak Origin lintas-situs pada /r
 test('BB-AUTH-20 & WB-AUTH-08 & WB-AUTH-09: Proteksi 401, isolasi data antar-pengguna /api/riwayat, & preservasi metadata Q&A', async () => {
   const tabelSessions = new Map()
   const tabelReports = []
+  const uidA = crypto.randomUUID()
+  const uidB = crypto.randomUUID()
+  const authSessionsAktif = new Map([
+    [
+      'sA',
+      {
+        id: 'sA',
+        user_id: uidA,
+        revoked_at: null,
+        expires_at: new Date(Date.now() + 86400_000).toISOString(),
+        status: 'active',
+        email_verified_at: new Date().toISOString(),
+        password_changed_at: null,
+      },
+    ],
+    [
+      'sB',
+      {
+        id: 'sB',
+        user_id: uidB,
+        revoked_at: null,
+        expires_at: new Date(Date.now() + 86400_000).toISOString(),
+        status: 'active',
+        email_verified_at: new Date().toISOString(),
+        password_changed_at: null,
+      },
+    ],
+  ])
 
   const mockQuery = async (sql, params = []) => {
     const q = sql.replace(/\s+/g, ' ').trim()
+    if (q.includes('FROM auth_sessions s JOIN users u') && q.includes('WHERE s.id = $1 AND s.user_id = $2')) {
+      const [sid, uid] = params
+      const baris = authSessionsAktif.get(sid)
+      if (baris && baris.user_id === uid) return { rowCount: 1, rows: [baris] }
+      return { rowCount: 0, rows: [] }
+    }
     if (q.startsWith('INSERT INTO sessions')) {
       const [userId, dataStr] = params
       const id = crypto.randomUUID()
@@ -886,8 +973,6 @@ test('BB-AUTH-20 & WB-AUTH-08 & WB-AUTH-09: Proteksi 401, isolasi data antar-pen
   )
   assert.equal((await panggil(handlerLaporan, { method: 'POST', url: '/api/laporan', headers: {}, body: {} })).status, 401)
 
-  const uidA = crypto.randomUUID()
-  const uidB = crypto.randomUUID()
   const tokenA = buatAccessToken({ id: uidA, email: 'usera@gmail.com', sid: 'sA' })
   const tokenB = buatAccessToken({ id: uidB, email: 'userb@gmail.com', sid: 'sB' })
 

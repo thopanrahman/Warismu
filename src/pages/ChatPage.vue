@@ -5,7 +5,13 @@ import ChatBubble from '../components/ChatBubble.vue'
 import ChatSidebar from '../components/ChatSidebar.vue'
 import PanelIcon from '../components/PanelIcon.vue'
 import BrandLogo from '../components/BrandLogo.vue'
-import { ambilPengguna, keluarAkun, panggilApi } from '../lib/akun.js'
+import {
+  adaMigrasiChatTertunda,
+  ambilPengguna,
+  bersihkanSesiLokal,
+  migrasiSesiTamu,
+  panggilApi,
+} from '../lib/akun.js'
 
 // ============ STATE ============
 const pesanBaru = ref('')
@@ -30,6 +36,8 @@ const judulSesiAktif = ref('')
 const sesiTersimpan = reactive({})
 const memuatRiwayat = ref(false)
 const galatRiwayat = ref('')
+const migrasiTertunda = ref(false)
+const sedangMigrasiUlang = ref(false)
 
 function ringkasPesan(p) {
   return {
@@ -47,12 +55,58 @@ function ringkasPesan(p) {
   }
 }
 
-function sesiHabis() {
-  keluarAkun()
-  pengguna.value = null
+function bersihkanStateRiwayat() {
   daftarRiwayat.splice(0)
   Object.keys(sesiTersimpan).forEach((k) => delete sesiTersimpan[k])
   sesiAktifId.value = null
+  judulSesiAktif.value = ''
+  migrasiTertunda.value = false
+}
+
+function sesiHabis() {
+  bersihkanSesiLokal()
+  pengguna.value = null
+  bersihkanStateRiwayat()
+  galatRiwayat.value = 'Sesi login Anda telah berakhir. Silakan masuk kembali untuk mengakses riwayat.'
+}
+
+function sinkronStatusAuth() {
+  const sebelumnya = pengguna.value
+  const sekarang = ambilPengguna()
+  if (!sekarang) {
+    if (sebelumnya) {
+      pengguna.value = null
+      bersihkanStateRiwayat()
+      daftarPesan.splice(0)
+    }
+    return
+  }
+  if (!sebelumnya || sebelumnya.id !== sekarang.id) {
+    pengguna.value = sekarang
+    bersihkanStateRiwayat()
+    muatRiwayatServer()
+  }
+}
+
+async function cobaMigrasiTertunda() {
+  if (!sudahMasuk.value || !adaMigrasiChatTertunda() || sedangMigrasiUlang.value) return
+  sedangMigrasiUlang.value = true
+  try {
+    const hasil = await migrasiSesiTamu()
+    if (!hasil.ok) {
+      migrasiTertunda.value = true
+      galatRiwayat.value =
+        hasil.error || 'Riwayat konsultasi tamu belum berhasil disimpan ke server. Silakan coba ulang.'
+      return
+    }
+    migrasiTertunda.value = false
+    galatRiwayat.value = ''
+    if (hasil.dimigrasi) {
+      await muatRiwayatServer()
+    }
+  } finally {
+    sedangMigrasiUlang.value = false
+  }
 }
 
 async function muatRiwayatServer() {
@@ -316,7 +370,9 @@ function saatEscape(e) {
 
 onMounted(() => {
   window.addEventListener('keydown', saatEscape)
+  window.addEventListener('warismu:auth-changed', sinkronStatusAuth)
   muatRiwayatServer()
+  cobaMigrasiTertunda()
 
   // Periksa apakah ada prefill konsultasi dari kalkulator
   try {
@@ -331,7 +387,10 @@ onMounted(() => {
   }
 })
 
-onUnmounted(() => window.removeEventListener('keydown', saatEscape))
+onUnmounted(() => {
+  window.removeEventListener('keydown', saatEscape)
+  window.removeEventListener('warismu:auth-changed', sinkronStatusAuth)
+})
 
 function tutupDrawerKecil() {
   if (window.matchMedia('(max-width: 767px)').matches) sidebarTerbuka.value = false
@@ -480,6 +539,44 @@ async function hapusSemua() {
           @click="cobaUlang"
         >
           <i class="fa-solid fa-rotate-right mr-1.5 text-xs"></i>Coba Lagi
+        </button>
+      </div>
+
+      <!-- State ERROR Riwayat / Sinkronisasi Akun (M-09 & M-10) -->
+      <div
+        v-if="galatRiwayat"
+        data-testid="galat-riwayat"
+        class="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-dalil-300 bg-dalil-50 px-4 py-2.5 text-xs font-bold text-dalil-900"
+        role="alert"
+      >
+        <i class="fa-solid fa-circle-exclamation text-dalil-700 shrink-0"></i>
+        <span class="flex-1 min-w-[12rem]">{{ galatRiwayat }}</span>
+        <button
+          v-if="migrasiTertunda && sudahMasuk"
+          type="button"
+          :disabled="sedangMigrasiUlang"
+          class="h-8 px-3 rounded-lg bg-forest-900 text-white font-bold hover:bg-forest-800 active:scale-95 transition-all disabled:opacity-50"
+          @click="cobaMigrasiTertunda"
+        >
+          <i v-if="sedangMigrasiUlang" class="fa-solid fa-circle-notch fa-spin mr-1.5 text-xs"></i>
+          <i v-else class="fa-solid fa-cloud-arrow-up mr-1.5 text-xs"></i>
+          <span>{{ sedangMigrasiUlang ? 'Menyimpan…' : 'Coba Simpan Ulang' }}</span>
+        </button>
+        <button
+          v-else-if="sudahMasuk"
+          type="button"
+          class="h-8 px-3 rounded-lg border border-forest-900/20 bg-white text-forest-900 font-bold hover:bg-forest-50 transition-all"
+          @click="muatRiwayatServer"
+        >
+          <i class="fa-solid fa-rotate-right mr-1.5 text-xs"></i>Muat Ulang
+        </button>
+        <button
+          type="button"
+          aria-label="Tutup peringatan riwayat"
+          class="w-7 h-7 grid place-items-center rounded-lg text-dalil-700 hover:bg-dalil-100 transition-colors"
+          @click="galatRiwayat = ''"
+        >
+          <i class="fa-solid fa-xmark text-xs"></i>
         </button>
       </div>
 

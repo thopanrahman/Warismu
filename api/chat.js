@@ -8,8 +8,8 @@
 //     -> response dengan kontrak lama agar frontend tidak berubah
 //
 // Tidak ada perhitungan faraid di file ini maupun di LLM. Satu-satunya
-// sumber angka pembagian adalah api/lib/faraidh.js.
-import { hitungFaraid } from './lib/faraidh.js'
+// sumber angka pembagian adalah lib/faraidh.js.
+import { hitungFaraid } from '../lib/faraidh.js'
 import {
   DISCLAIMER_DEFAULT,
   ekstrakData,
@@ -18,7 +18,7 @@ import {
   mockQnAResponse,
   mockResponse,
   SUMBER_DEFAULT,
-} from './lib/llmRouter.js'
+} from '../lib/llmRouter.js'
 
 const LABEL_AHLI_WARIS = {
   anak_laki_laki: 'Anak laki-laki',

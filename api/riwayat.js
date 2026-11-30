@@ -8,8 +8,8 @@
 //   DELETE /api/riwayat          → { dihapus: n } hapus semua     (UC-15)
 //
 // Wajib header Authorization: Bearer <token>.
-import { tanya } from './lib/db.js'
-import { penggunaDariPermintaan, konfigurasiKurang } from './lib/auth.js'
+import { tanya } from '../lib/db.js'
+import { verifikasiSesiAktif, konfigurasiKurang } from '../lib/auth.js'
 
 const MAKS_SESI = 50
 const MAKS_PESAN = 200
@@ -65,7 +65,10 @@ function idDari(url) {
 export function buatHandlerRiwayat(deps = {}) {
   const queryFn = deps.queryFn || tanya
   const cekKonfig = deps.konfigurasiKurang || konfigurasiKurang
-  const ambilPengguna = deps.penggunaDariPermintaan || penggunaDariPermintaan
+  const ambilPengguna =
+    deps.verifikasiSesiAktif ||
+    deps.penggunaDariPermintaan ||
+    ((req) => verifikasiSesiAktif(req, queryFn))
 
   async function ambil(req, res, pengguna) {
     const id = idDari(req.url)
@@ -136,11 +139,12 @@ export function buatHandlerRiwayat(deps = {}) {
     if (cekKonfig()) {
       return res.status(500).json({ error: 'Konfigurasi server belum lengkap (DATABASE_URL / JWT_SECRET)' })
     }
-    const pengguna = ambilPengguna(req)
-    if (!pengguna) return res.status(401).json({ error: 'Sesi login berakhir, silakan masuk lagi' })
 
     const metode = String(req.method || 'GET').toUpperCase()
     try {
+      const pengguna = await ambilPengguna(req)
+      if (!pengguna) return res.status(401).json({ error: 'Sesi login berakhir, silakan masuk lagi' })
+
       if (metode === 'GET') return await ambil(req, res, pengguna)
       if (metode === 'POST') return await simpan(req, res, pengguna)
       if (metode === 'DELETE') return await hapus(res, pengguna)

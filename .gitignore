@@ -12,10 +12,13 @@ dist/
 dist-ssr/
 *.local
 
-# Environment variables (jangan pernah commit)
+# Environment variables & berkas rahasia lokal (jangan pernah commit)
 .env
+.env.*
+!.env.example
 .env.local
 .env.*.local
+*.pem
 
 # Editor directories and files
 .vscode/*

@@ -11,6 +11,7 @@ import LoginPage from '../pages/LoginPage.vue'
 import VerifyEmailPage from '../pages/VerifyEmailPage.vue'
 import ForgotPasswordPage from '../pages/ForgotPasswordPage.vue'
 import ResetPasswordPage from '../pages/ResetPasswordPage.vue'
+import { evaluasiPenjagaRute } from '../lib/routeGuard.js'
 
 // Hash History digunakan untuk kompatibilitas penuh static hosting & sub-folder
 const routes = [
@@ -27,8 +28,8 @@ const routes = [
     meta: { title: 'Detail Panduan' },
   },
   { path: '/kontak', name: 'kontak', component: ContactPage, meta: { title: 'Kontak' } },
-  { path: '/daftar', name: 'daftar', component: RegisterPage, meta: { title: 'Daftar Akun' } },
-  { path: '/masuk', name: 'masuk', component: LoginPage, meta: { title: 'Masuk' } },
+  { path: '/daftar', name: 'daftar', component: RegisterPage, meta: { title: 'Daftar Akun', guestOnly: true } },
+  { path: '/masuk', name: 'masuk', component: LoginPage, meta: { title: 'Masuk', guestOnly: true } },
   {
     path: '/verifikasi-email',
     name: 'verifikasi-email',
@@ -39,7 +40,7 @@ const routes = [
     path: '/lupa-password',
     name: 'lupa-password',
     component: ForgotPasswordPage,
-    meta: { title: 'Lupa Password' },
+    meta: { title: 'Lupa Password', guestOnly: true },
   },
   {
     path: '/reset-password',
@@ -57,6 +58,8 @@ const router = createRouter({
     return { top: 0, behavior: 'smooth' }
   },
 })
+
+router.beforeEach((to) => evaluasiPenjagaRute(to))
 
 router.afterEach((to) => {
   document.title = `${to.meta.title ?? 'WarisMu'} — Asisten Waris Islam`

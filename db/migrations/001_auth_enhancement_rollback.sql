@@ -25,6 +25,7 @@ DROP INDEX IF EXISTS idx_auth_sessions_user_id;
 DROP TABLE IF EXISTS auth_sessions;
 
 DROP INDEX IF EXISTS idx_users_status;
+DROP INDEX IF EXISTS idx_users_email_lower_unique;
 DROP INDEX IF EXISTS idx_users_email_lower;
 
 ALTER TABLE users

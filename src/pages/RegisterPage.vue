@@ -128,12 +128,15 @@ async function kirimUlangVerifikasi() {
   galat.value = ''
   pesanKirimUlang.value = ''
   sedangKirimUlang.value = true
+  const kendali = new AbortController()
+  const batas = setTimeout(() => kendali.abort(), BATAS_WAKTU_API)
 
   try {
     const res = await fetch('/api/auth/resend-verification', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: emailTerdaftar.value }),
+      signal: kendali.signal,
     })
     const data = await res.json().catch(() => ({}))
 
@@ -152,6 +155,7 @@ async function kirimUlangVerifikasi() {
   } catch {
     galat.value = PESAN_KONEKSI
   } finally {
+    clearTimeout(batas)
     sedangKirimUlang.value = false
   }
 }

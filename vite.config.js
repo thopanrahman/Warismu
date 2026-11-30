@@ -3,6 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, loadEnv } from 'vite'
+import { buatRequestApiLokal } from './lib/devProxy.js'
 
 // base './' = path relatif, jadi aman di-hosting di mana saja
 // (root domain, sub-folder, GitHub Pages, Netlify, Vercel, dsb.)
@@ -43,7 +44,10 @@ function apiLokalDev() {
   function berkasHandler(url, akarApi) {
     const jalur = String(url || '').split('?')[0].replace(/\/+$/, '')
     if (!jalur.startsWith('/api/')) return null
-    const relatif = '.' + jalur.slice('/api'.length)
+    const segmen = jalur.slice('/api/'.length).split('/').filter(Boolean)
+    // Selaraskan dengan aturan Vercel: jangan pernah mengekspos file/folder berawalan '_' atau '.'
+    if (!segmen.length || segmen.some((s) => s.startsWith('_') || s.startsWith('.'))) return null
+    const relatif = './' + segmen.join('/')
     const berkas = path.resolve(akarApi, relatif + '.js')
     // Cegah keluar dari folder api/ (mis. /api/../../.env.local)
     if (!berkas.startsWith(akarApi + path.sep)) return null
@@ -115,7 +119,7 @@ function apiLokalDev() {
             const modul = await muatModul(berkas)
             const handler = modul.default ?? modul.handler
             if (typeof handler !== 'function') throw new Error('tidak ada export default')
-            await handler({ method: req.method, url: req.url, headers: req.headers, body }, tiruanRes(res))
+            await handler(buatRequestApiLokal(req, body), tiruanRes(res))
           } catch (galat) {
             console.error('[api-lokal]', path.basename(berkas), galat)
             if (res.writableEnded) return
@@ -135,6 +139,11 @@ function apiLokalDev() {
         )
         logger.info(
           `  Lainnya   : DATABASE_URL ${tanda('DATABASE_URL')} | JWT_SECRET ${tanda('JWT_SECRET')}`,
+        )
+        const providerEmail = String(process.env.EMAIL_PROVIDER || 'brevo').trim().toLowerCase()
+        const kunciEmail = providerEmail === 'resend' ? 'RESEND_API_KEY' : 'BREVO_API_KEY'
+        logger.info(
+          `  Email     : PROVIDER ${providerEmail} | ${kunciEmail} ${tanda(kunciEmail)} | FROM ${tanda('EMAIL_FROM_ADDRESS')}`,
         )
       })
     },

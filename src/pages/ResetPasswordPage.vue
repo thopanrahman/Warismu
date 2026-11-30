@@ -2,12 +2,13 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { bersihkanSesiLokal } from '../lib/akun.js'
+import { bersihkanTokenDariRoute } from '../lib/urlToken.js'
 import BrandLogo from '../components/BrandLogo.vue'
 
 const route = useRoute()
 const router = useRouter()
 
-const token = computed(() => String(route.query.token || '').trim())
+const token = ref(String(route.query.token || '').trim())
 const statusToken = ref('memeriksa') // 'memeriksa' | 'valid' | 'tidak_valid' | 'galat_jaringan'
 const pesanStatusToken = ref('Sedang memeriksa keabsahan tautan reset password Anda…')
 
@@ -36,12 +37,23 @@ const konfirmasiTidakCocok = computed(
 const judulTokenTidakValid = computed(() => {
   if (kodeGalat.value === 'TOKEN_EXPIRED') return 'Tautan Reset Telah Kedaluwarsa'
   if (kodeGalat.value === 'TOKEN_ALREADY_USED') return 'Tautan Reset Sudah Digunakan'
+  if (kodeGalat.value === 'ACCOUNT_NOT_ELIGIBLE') return 'Akun Tidak Dapat Diatur Ulang'
   return 'Tautan Reset Tidak Valid'
 })
+
+function bersihkanTokenDariUrl() {
+  bersihkanTokenDariRoute(route, router)
+}
 
 async function periksaTokenReset() {
   galat.value = ''
   kodeGalat.value = ''
+
+  const dariQuery = String(route.query.token || '').trim()
+  if (dariQuery) {
+    token.value = dariQuery
+    bersihkanTokenDariUrl()
+  }
 
   if (!token.value) {
     statusToken.value = 'tidak_valid'
@@ -88,8 +100,10 @@ async function periksaTokenReset() {
 onMounted(periksaTokenReset)
 watch(
   () => route.query.token,
-  (baru, lama) => {
-    if (baru !== lama && !berhasil.value) {
+  (baru) => {
+    const bersih = String(baru || '').trim()
+    if (bersih && bersih !== token.value && !berhasil.value) {
+      token.value = bersih
       periksaTokenReset()
     }
   },
@@ -145,7 +159,8 @@ async function simpanPasswordBaru() {
       throw new Error(data.error || 'Gagal memperbarui password.')
     }
 
-    // Pastikan tidak ada sesi lokal lama yang tertinggal (tidak ada auto-login)
+    // Pastikan tidak ada sesi lokal lama maupun token reset yang tertinggal di memori
+    token.value = ''
     bersihkanSesiLokal()
     berhasil.value = true
     timerRedirect = setTimeout(() => {

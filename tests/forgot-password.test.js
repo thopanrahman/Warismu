@@ -22,13 +22,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { buatHandlerAuth } from '../api/auth/[action].js'
-import { hashToken } from '../api/lib/auth.js'
+import { hashToken } from '../lib/auth.js'
 import {
   kirimEmailResetPassword,
   kirimEmailTransaksional,
   urlDasarAplikasi,
-} from '../api/lib/mailer.js'
-import { bersihkanMemoriRateLimit } from '../api/lib/rateLimit.js'
+} from '../lib/mailer.js'
+import { bersihkanMemoriRateLimit } from '../lib/rateLimit.js'
 
 process.env.JWT_SECRET = 'rahasia-uji-forgot-password-warismu-32-byte-2026'
 process.env.DATABASE_URL = 'postgresql://mock:mock@localhost:6543/warismu'
@@ -44,9 +44,10 @@ function buatSimulatorDb(opsi = {}) {
 
     if (q.includes('auth_rate_limits')) throw new Error('USE_MEMORY_RATE_LIMIT')
 
-    if (q.startsWith('SELECT') && q.includes('FROM users WHERE email = $1')) {
+    if (q.startsWith('SELECT') && q.includes('FROM users WHERE lower(email) = $1')) {
+      const target = String(params[0] ?? '').toLowerCase()
       for (const u of users.values()) {
-        if (u.email === params[0]) return { rowCount: 1, rows: [{ ...u }] }
+        if (String(u.email ?? '').toLowerCase() === target) return { rowCount: 1, rows: [{ ...u }] }
       }
       return { rowCount: 0, rows: [] }
     }
@@ -70,11 +71,11 @@ function buatSimulatorDb(opsi = {}) {
 
     if (q.startsWith("UPDATE users SET status = 'active'")) {
       const u = users.get(params[0])
-      if (!u) return { rowCount: 0, rows: [] }
+      if (!u || u.status === 'suspended') return { rowCount: 0, rows: [] }
       u.status = 'active'
       u.email_verified_at = u.email_verified_at || new Date().toISOString()
       u.updated_at = new Date().toISOString()
-      return { rowCount: 1, rows: [u] }
+      return { rowCount: 1, rows: [{ id: u.id }] }
     }
 
     if (q.startsWith('UPDATE users SET password_hash = $2')) {
@@ -104,10 +105,23 @@ function buatSimulatorDb(opsi = {}) {
       return { rowCount: 1, rows: [row] }
     }
 
-    if (q.includes('FROM auth_tokens WHERE token_hash = $1')) {
+    if (q.startsWith('SELECT') && q.includes('FROM users WHERE id = $1')) {
+      const u = users.get(params[0])
+      return u ? { rowCount: 1, rows: [{ ...u }] } : { rowCount: 0, rows: [] }
+    }
+
+    if (q.includes('FROM auth_tokens') && q.includes('token_hash = $1')) {
       const purpose = q.includes("'email_verification'") ? 'email_verification' : 'password_reset'
       for (const t of authTokens.values()) {
         if (t.token_hash === params[0] && t.purpose === purpose) {
+          if (q.includes('JOIN users')) {
+            const u = users.get(t.user_id)
+            if (!u) return { rowCount: 0, rows: [] }
+            return {
+              rowCount: 1,
+              rows: [{ ...t, status: u.status, email_verified_at: u.email_verified_at }],
+            }
+          }
           return { rowCount: 1, rows: [{ ...t }] }
         }
       }
@@ -519,6 +533,7 @@ test('FP-13 & FP-14: Email provider berhasil (Brevo/Resend + HTTPS prod) & gagal
     // FP-13: Brevo mock berhasil & mengirim tautan HTTPS /#/reset-password?token=...
     process.env.APP_BASE_URL = 'https://warismu.example.id'
     process.env.EMAIL_PROVIDER = 'brevo'
+    process.env.EMAIL_FROM_ADDRESS = 'noreply@warismu.example.id'
     process.env.BREVO_API_KEY = 'xkeysib-mock-key'
     delete process.env.RESEND_API_KEY
 
@@ -548,7 +563,7 @@ test('FP-13 & FP-14: Email provider berhasil (Brevo/Resend + HTTPS prod) & gagal
       token: tokenRahasia,
     })
     assert.equal(hasilGagalHttp.ok, false)
-    assert.equal(hasilGagalHttp.code, 'BREVO_HTTP_ERROR')
+    assert.equal(hasilGagalHttp.code, 'EMAIL_PROVIDER_HTTP_ERROR')
 
     // FP-14b: API key kosong -> ok:false EMAIL_PROVIDER_NOT_CONFIGURED (NO Console Fallback!)
     delete process.env.BREVO_API_KEY
@@ -566,6 +581,10 @@ test('FP-13 & FP-14: Email provider berhasil (Brevo/Resend + HTTPS prod) & gagal
     // Pastikan TIDAK ADA raw token yang tercetak ke console.log atau console.error!
     const semuaLog = rekamanLog.join('\n')
     assert.equal(semuaLog.includes(tokenRahasia), false, 'Raw reset token dilarang keras muncul di log!')
+
+    // Pulihkan NODE_ENV sebelum menjalankan simulator DB in-memory (mode produksi menolak fallback memori rateLimit)
+    if (envBackup.NODE_ENV === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = envBackup.NODE_ENV
 
     // FP-14c: End-to-end forgot-password saat provider email gagal -> 503 & token langsung diinvalidasi
     bersihkanMemoriRateLimit()

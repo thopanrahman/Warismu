@@ -1,9 +1,11 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import PanelIcon from './PanelIcon.vue'
 import BrandLogo from './BrandLogo.vue'
 import { ambilPengguna, keluarAkun } from '../lib/akun.js'
+
+const router = useRouter()
 
 const props = defineProps({
   riwayat: { type: Array, required: true },
@@ -12,7 +14,7 @@ const props = defineProps({
   terbuka: { type: Boolean, default: false },
   kataKunci: { type: String, default: '' },
 })
-defineEmits(['baru', 'pilih', 'hapus', 'tutup', 'cari'])
+const emit = defineEmits(['baru', 'pilih', 'hapus', 'tutup', 'cari'])
 
 const pengguna = ref(ambilPengguna())
 function sinkronPengguna() {
@@ -27,7 +29,9 @@ const inisial = computed(() => {
 
 async function keluar() {
   await keluarAkun()
-  location.reload()
+  pengguna.value = null
+  emit('tutup')
+  router.push('/')
 }
 
 const kunciAktif = computed(() => props.kataKunci.trim().length > 0)
