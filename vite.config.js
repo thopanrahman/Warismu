@@ -140,7 +140,7 @@ function apiLokalDev() {
         logger.info(
           `  Lainnya   : DATABASE_URL ${tanda('DATABASE_URL')} | JWT_SECRET ${tanda('JWT_SECRET')}`,
         )
-        const providerEmail = String(process.env.EMAIL_PROVIDER || 'brevo').trim().toLowerCase()
+        const providerEmail = String(process.env.EMAIL_PROVIDER || 'resend').trim().toLowerCase()
         const kunciEmail = providerEmail === 'resend' ? 'RESEND_API_KEY' : 'BREVO_API_KEY'
         logger.info(
           `  Email     : PROVIDER ${providerEmail} | ${kunciEmail} ${tanda(kunciEmail)} | FROM ${tanda('EMAIL_FROM_ADDRESS')}`,

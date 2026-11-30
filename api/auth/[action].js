@@ -1271,7 +1271,7 @@ export function buatHandlerAuth(deps = {}) {
 
     if (cekKonfig()) {
       return res.status(500).json({
-        error: 'Konfigurasi server belum lengkap (DATABASE_URL / JWT_SECRET)',
+        error: 'Konfigurasi layanan server belum lengkap.',
       })
     }
 

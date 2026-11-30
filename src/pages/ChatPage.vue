@@ -9,9 +9,14 @@ import {
   adaMigrasiChatTertunda,
   ambilPengguna,
   bersihkanSesiLokal,
+  headerAuth,
   migrasiSesiTamu,
   panggilApi,
 } from '../lib/akun.js'
+
+const BATAS_WAKTU_CHAT_MS = 52_000 // Selaras di atas deadline backend 48s agar fallback backend selesai dulu
+const MAKS_PANJANG_PESAN_UI = 2_000
+let kendaliChatAktif = null
 
 // ============ STATE ============
 const pesanBaru = ref('')
@@ -210,6 +215,7 @@ const riwayatTampil = computed(() => {
 })
 
 const PESAN_SERVER_PUTUS = 'Koneksi ke server terputus. Silakan periksa internet Anda dan coba lagi.'
+const PESAN_TIMEOUT_CHAT = 'Permintaan konsultasi melebihi batas waktu. Silakan coba kirim ulang.'
 
 function potongJudul(teks) {
   const bersih = teks.replace(/\s+/g, ' ').trim()
@@ -234,10 +240,10 @@ onBeforeRouteLeave((to) => {
 
 function ringkasRiwayat() {
   return daftarPesan.slice(-10).map((p) => ({
-    peran: p.peran,
-    teks: p.teks,
-    hasil: p.hasil ?? null,
-    selesai: Boolean(p.hasil),
+    peran: p.peran === 'user' ? 'user' : 'bot',
+    teks: String(p.teks || '').slice(0, 1500),
+    hasil: Boolean(p.hasil),
+    selesai: Boolean(p.hasil || p.selesai),
   }))
 }
 
@@ -249,23 +255,55 @@ function pesanMockServer(alasan) {
 }
 
 async function mintaJawaban(isi) {
+  if (sedangMengetik.value || kendaliChatAktif) return
   galatApi.value = ''
   teksGagal.value = ''
   sedangMengetik.value = true
   gulirBawah()
+
+  const kendali = new AbortController()
+  kendaliChatAktif = kendali
+  let karenaTimeout = false
+  const batas = setTimeout(() => {
+    karenaTimeout = true
+    kendali.abort()
+  }, BATAS_WAKTU_CHAT_MS)
+
   try {
     const sudahAdaHasil = daftarPesan.some((p) => Boolean(p.hasil))
     const res = await fetch('/api/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...headerAuth(),
+      },
       body: JSON.stringify({
         pesan: isi,
         riwayat: ringkasRiwayat(),
         selesai: sudahAdaHasil,
       }),
+      signal: kendali.signal,
     })
-    if (!res.ok) throw new Error('HTTP ' + res.status)
-    const data = await res.json()
+
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      if (res.status === 429) {
+        const detik = Number(data.retryAfterSeconds)
+        galatApi.value =
+          data.error ||
+          (Number.isFinite(detik) && detik > 0
+            ? `Terlalu banyak permintaan konsultasi. Silakan tunggu ${detik} detik.`
+            : 'Terlalu banyak permintaan konsultasi. Silakan tunggu beberapa saat.')
+      } else if (res.status === 400 || res.status === 413 || res.status === 503) {
+        galatApi.value = data.error || PESAN_SERVER_PUTUS
+      } else {
+        galatApi.value = PESAN_SERVER_PUTUS
+      }
+      teksGagal.value = isi
+      return
+    }
+
     const teks = data.balas || 'Maaf, saya tidak mendapat jawaban. Silakan ulangi.'
     const mock = data.dipakaiMock === true
     daftarPesan.push({
@@ -286,10 +324,16 @@ async function mintaJawaban(isi) {
       galatApi.value = pesanMockServer(data.alasanMock)
       teksGagal.value = isi
     }
-  } catch {
-    galatApi.value = PESAN_SERVER_PUTUS
+  } catch (err) {
+    if (karenaTimeout || err?.name === 'AbortError') {
+      galatApi.value = PESAN_TIMEOUT_CHAT
+    } else {
+      galatApi.value = PESAN_SERVER_PUTUS
+    }
     teksGagal.value = isi
   } finally {
+    clearTimeout(batas)
+    if (kendaliChatAktif === kendali) kendaliChatAktif = null
     sedangMengetik.value = false
     gulirBawah()
     simpanSesiAktif()
@@ -297,8 +341,12 @@ async function mintaJawaban(isi) {
 }
 
 async function kirimPesan(teksLangsung = '') {
-  const isi = (teksLangsung || pesanBaru.value).trim()
-  if (!isi || sedangMengetik.value) return
+  const isi = String(teksLangsung || pesanBaru.value).trim()
+  if (!isi || sedangMengetik.value || kendaliChatAktif) return
+  if (isi.length > MAKS_PANJANG_PESAN_UI) {
+    galatApi.value = `Pesan konsultasi terlalu panjang (maksimal ${MAKS_PANJANG_PESAN_UI} karakter).`
+    return
+  }
 
   if (belumMulai.value && sudahMasuk.value) {
     sesiAktifId.value = null
@@ -388,6 +436,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (kendaliChatAktif) {
+    kendaliChatAktif.abort()
+    kendaliChatAktif = null
+  }
   window.removeEventListener('keydown', saatEscape)
   window.removeEventListener('warismu:auth-changed', sinkronStatusAuth)
 })
@@ -603,6 +655,7 @@ async function hapusSemua() {
                 ref="inputRef"
                 v-model="pesanBaru"
                 rows="1"
+                maxlength="2000"
                 placeholder="Ceritakan kondisi keluarga atau tanyakan hukum waris…"
                 class="flex-1 min-w-0 bg-transparent resize-none outline-none text-sm py-2.5 max-h-32 text-ink-900 placeholder:text-ink-400"
                 @input="autoResize"
@@ -663,6 +716,7 @@ async function hapusSemua() {
               ref="inputRef"
               v-model="pesanBaru"
               rows="1"
+              maxlength="2000"
               placeholder="Ketik tanggapan atau pertanyaan lanjutan…"
               class="flex-1 min-w-0 bg-transparent resize-none outline-none text-sm py-2 max-h-32 text-ink-900 placeholder:text-ink-400"
               @input="autoResize"

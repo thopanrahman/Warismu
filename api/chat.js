@@ -10,15 +10,32 @@
 // Tidak ada perhitungan faraid di file ini maupun di LLM. Satu-satunya
 // sumber angka pembagian adalah lib/faraidh.js.
 import { hitungFaraid } from '../lib/faraidh.js'
+import { tanya } from '../lib/db.js'
+import { ipDariPermintaan, penggunaDariPermintaan } from '../lib/auth.js'
+import { cekRateLimit, RateLimitUnavailableError } from '../lib/rateLimit.js'
 import {
+  apakahModeProduksiLlm,
   DISCLAIMER_DEFAULT,
   ekstrakData,
   jawabQnA,
   jelaskanHasil,
   mockQnAResponse,
   mockResponse,
+  sanitasiTeksLogLlm,
   SUMBER_DEFAULT,
 } from '../lib/llmRouter.js'
+
+export const MAKS_UKURAN_BODY_CHAT_BYTE = 32 * 1024 // 32 KB
+export const MAKS_PANJANG_PESAN_CHAT = 2_000
+export const MAKS_ITEM_RIWAYAT_DITERIMA = 20
+export const MAKS_ITEM_RIWAYAT_LLM = 10
+export const MAKS_PANJANG_TEKS_RIWAYAT_INPUT = 8_000
+export const MAKS_PANJANG_TEKS_RIWAYAT_LLM = 1_500
+export const BATAS_DEADLINE_CHAT_MS = 48_000 // Selalu <= 50 detik (aman di bawah maxDuration 60s Vercel)
+const BATAS_EKSTRAKSI_MS = 25_000
+const BATAS_PENJELASAN_MS = 22_000
+const SISA_MIN_PENJELASAN_MS = 3_000
+const PERAN_RIWAYAT_VALID = new Set(['user', 'bot', 'assistant'])
 
 const LABEL_AHLI_WARIS = {
   anak_laki_laki: 'Anak laki-laki',
@@ -280,6 +297,7 @@ function responsBelumCukup(data) {
 }
 
 function responsMockFaraid(error) {
+  const diagnostik = !apakahModeProduksiLlm() && error ? sanitasiTeksLogLlm(error) : ''
   return {
     balas:
       'Data keluarga sudah saya catat. Namun mesin hitung faraid gagal memproses kombinasi ahli waris ini, ' +
@@ -293,8 +311,70 @@ function responsMockFaraid(error) {
     dipakaiMock: true,
     mode: 'mock',
     alasanMock: 'mesin-hitung',
-    catatanServer: error,
+    ...(diagnostik ? { catatanServer: diagnostik } : {}),
   }
+}
+
+function validasiDanBersihkanRiwayat(riwayat) {
+  if (riwayat === undefined || riwayat === null) return { ok: true, daftar: [] }
+  if (!Array.isArray(riwayat)) {
+    return { ok: false, status: 400, code: 'INVALID_HISTORY', error: 'Format riwayat percakapan tidak valid.' }
+  }
+  if (riwayat.length > MAKS_ITEM_RIWAYAT_DITERIMA) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'HISTORY_TOO_LONG',
+      error: `Jumlah riwayat percakapan melebihi batas maksimal (${MAKS_ITEM_RIWAYAT_DITERIMA} pesan).`,
+    }
+  }
+
+  const hasil = []
+  for (const item of riwayat) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_HISTORY_ITEM',
+        error: 'Struktur item riwayat percakapan tidak valid.',
+      }
+    }
+    const peranMentah = String(item.peran ?? item.role ?? '').trim().toLowerCase()
+    if (!PERAN_RIWAYAT_VALID.has(peranMentah)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_HISTORY_ITEM',
+        error: 'Peran pesan dalam riwayat percakapan tidak valid.',
+      }
+    }
+    if (typeof item.teks !== 'string') {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_HISTORY_ITEM',
+        error: 'Teks pesan dalam riwayat percakapan wajib berupa string.',
+      }
+    }
+    if (item.teks.length > MAKS_PANJANG_TEKS_RIWAYAT_INPUT) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'HISTORY_ITEM_TOO_LONG',
+        error: 'Salah satu pesan dalam riwayat terlalu panjang.',
+      }
+    }
+    const teksBersih = item.teks.trim()
+    if (!teksBersih) continue
+    hasil.push({
+      peran: peranMentah === 'user' ? 'user' : 'bot',
+      teks: teksBersih.slice(0, MAKS_PANJANG_TEKS_RIWAYAT_LLM),
+      selesai: item.selesai === true,
+      hasil: Boolean(item.hasil),
+    })
+  }
+
+  return { ok: true, daftar: hasil.slice(-MAKS_ITEM_RIWAYAT_LLM) }
 }
 
 function narasiFallback(hasil, data, tirkah, catatanTirkah = []) {
@@ -318,15 +398,111 @@ export function buatHandlerChat(deps = {}) {
   const ekstrakDataFn = deps.ekstrakData || ekstrakData
   const jawabQnAFn = deps.jawabQnA || jawabQnA
   const jelaskanHasilFn = deps.jelaskanHasil || jelaskanHasil
+  const queryFn = deps.queryFn || tanya
+  const rateLimitFn = deps.cekRateLimit || cekRateLimit
+  const ambilPenggunaOpsional = deps.penggunaDariPermintaan || penggunaDariPermintaan
+  const batasTotalKonfig = Number(deps.batasTotalMs)
 
   return async function handler(req, res) {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Gunakan POST' })
 
-    const { pesan = '', riwayat = [] } = req.body ?? {}
-    const teksPesan = String(pesan ?? '').trim()
-    if (!teksPesan) return res.status(400).json({ error: 'pesan kosong' })
+    const bodyMentah = req.body ?? {}
+    if (!bodyMentah || typeof bodyMentah !== 'object' || Array.isArray(bodyMentah)) {
+      return res.status(400).json({ code: 'INVALID_REQUEST', error: 'Format body permintaan tidak valid.' })
+    }
 
-    const riwayatAman = Array.isArray(riwayat) ? riwayat.slice(-10) : []
+    // Batas ukuran payload request (F6-H01)
+    let ukuranByte = 0
+    try {
+      ukuranByte = Buffer.byteLength(JSON.stringify(bodyMentah), 'utf8')
+    } catch {
+      return res.status(400).json({ code: 'INVALID_REQUEST', error: 'Body permintaan tidak dapat diproses.' })
+    }
+    if (ukuranByte > MAKS_UKURAN_BODY_CHAT_BYTE) {
+      return res.status(413).json({
+        code: 'PAYLOAD_TOO_LARGE',
+        error: 'Ukuran permintaan konsultasi melebihi batas maksimal (32 KB).',
+      })
+    }
+
+    // Rate limiting atomik berbasis database PostgreSQL (F6-H01 — tanpa in-memory fallback di produksi)
+    const ip = ipDariPermintaan(req)
+    try {
+      const limitIp = await rateLimitFn(
+        `chat:ip:${ip}`,
+        { maks: 20, jendelaDetik: 900, langsungTambah: true },
+        queryFn,
+      )
+      if (!limitIp.boleh) {
+        return res.status(429).json({
+          code: 'RATE_LIMITED',
+          error: 'Terlalu banyak permintaan konsultasi. Silakan tunggu beberapa saat sebelum mencoba lagi.',
+          retryAfterSeconds: limitIp.retryAfterSeconds,
+        })
+      }
+
+      const pengguna = ambilPenggunaOpsional(req)
+      if (pengguna?.id) {
+        const limitUser = await rateLimitFn(
+          `chat:user:${pengguna.id}`,
+          { maks: 30, jendelaDetik: 900, langsungTambah: true },
+          queryFn,
+        )
+        if (!limitUser.boleh) {
+          return res.status(429).json({
+            code: 'RATE_LIMITED',
+            error: 'Batas permintaan konsultasi akun sementara tercapai. Silakan tunggu beberapa saat.',
+            retryAfterSeconds: limitUser.retryAfterSeconds,
+          })
+        }
+      }
+    } catch (err) {
+      if (err instanceof RateLimitUnavailableError || err?.code === 'RATE_LIMIT_UNAVAILABLE') {
+        return res.status(503).json({
+          code: 'RATE_LIMIT_UNAVAILABLE',
+          error:
+            err.message ||
+            'Layanan pembatasan permintaan sementara tidak tersedia. Silakan coba lagi beberapa saat lagi.',
+        })
+      }
+      console.error('[Chat RateLimit Error]', { code: err?.code || 'UNKNOWN' })
+      return res.status(503).json({
+        code: 'RATE_LIMIT_UNAVAILABLE',
+        error: 'Layanan pembatasan permintaan sementara tidak tersedia. Silakan coba lagi beberapa saat lagi.',
+      })
+    }
+
+    const { pesan = '', riwayat } = bodyMentah
+    if (typeof pesan !== 'string') {
+      return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Pesan konsultasi harus berupa teks.' })
+    }
+    const teksPesan = pesan.trim()
+    if (!teksPesan) return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'pesan kosong' })
+    if (teksPesan.length > MAKS_PANJANG_PESAN_CHAT) {
+      return res.status(400).json({
+        code: 'MESSAGE_TOO_LONG',
+        error: `Pesan konsultasi terlalu panjang (maksimal ${MAKS_PANJANG_PESAN_CHAT} karakter).`,
+      })
+    }
+
+    const cekRiwayat = validasiDanBersihkanRiwayat(riwayat)
+    if (!cekRiwayat.ok) {
+      return res.status(cekRiwayat.status).json({ code: cekRiwayat.code, error: cekRiwayat.error })
+    }
+    const riwayatAman = cekRiwayat.daftar
+
+    // Pagu deadline tunggal seluruh alur hybrid AI <= 50 detik (F6-M05)
+    const batasEnv = Number(process.env.CHAT_TOTAL_TIMEOUT_MS)
+    const batasTotalMs = Math.min(
+      Number.isFinite(batasTotalKonfig) && batasTotalKonfig > 0
+        ? batasTotalKonfig
+        : Number.isFinite(batasEnv) && batasEnv > 0
+          ? batasEnv
+          : BATAS_DEADLINE_CHAT_MS,
+      50_000,
+    )
+    const tenggat = Date.now() + batasTotalMs
+    const sisaWaktu = () => Math.max(0, tenggat - Date.now())
 
     try {
       // 0. Deteksi Intent Q&A Fikih (UC-11):
@@ -334,8 +510,8 @@ export function buatHandlerChat(deps = {}) {
       // panggil prompt Q&A khusus tanpa memaksa user memasukkan data waris baru.
       const isEdukasi = deteksiPertanyaanEdukasi(teksPesan)
       const isSelesai = Boolean(
-        req.body?.selesai === true ||
-        req.body?.sesi_selesai === true ||
+        bodyMentah?.selesai === true ||
+        bodyMentah?.sesi_selesai === true ||
         riwayatAman.some((r) => r?.selesai === true || r?.hasil) ||
         riwayatAman.some(
           (r) =>
@@ -348,12 +524,10 @@ export function buatHandlerChat(deps = {}) {
 
       if (isEdukasi || isSelesai) {
         console.log(`[Chat] Menjalankan alur Q&A fikih (isEdukasi: ${isEdukasi}, isSelesai: ${isSelesai})`)
-        const qna = await jawabQnAFn(teksPesan, riwayatAman)
+        const qna = await jawabQnAFn(teksPesan, riwayatAman, { paguTotalMs: sisaWaktu() })
         if (!qna.ok) {
-          console.error('[Chat] Q&A LLM gagal:', qna.code, qna.error)
-          return res
-            .status(200)
-            .json(mockQnAResponse(teksPesan, `${qna.code}: ${qna.error}`))
+          console.error('[Chat] Q&A LLM gagal:', qna.code, sanitasiTeksLogLlm(qna.error))
+          return res.status(200).json(mockQnAResponse(teksPesan, qna.code || 'LLM_UNAVAILABLE'))
         }
 
         const dataQna = qna.data || {}
@@ -370,17 +544,17 @@ export function buatHandlerChat(deps = {}) {
         })
       }
 
-      // 1. Ekstraksi fakta oleh LLM (Gemini -> DeepSeek -> OpenRouter -> NVIDIA). Tidak ada perhitungan faraid di sini.
-      const ekstraksi = await ekstrakDataFn(teksPesan, riwayatAman)
+      // 1. Ekstraksi fakta oleh LLM (maks 25s dari pagu 48s). Tidak ada perhitungan faraid di sini.
+      const ekstraksi = await ekstrakDataFn(teksPesan, riwayatAman, {
+        paguTotalMs: Math.min(BATAS_EKSTRAKSI_MS, sisaWaktu()),
+      })
       if (!ekstraksi.ok) {
-        console.error('[Chat] Ekstraksi LLM gagal:', ekstraksi.code, ekstraksi.error)
-        return res
-          .status(200)
-          .json(mockResponse(teksPesan, `${ekstraksi.code}: ${ekstraksi.error}`))
+        console.error('[Chat] Ekstraksi LLM gagal:', ekstraksi.code, sanitasiTeksLogLlm(ekstraksi.error))
+        return res.status(200).json(mockResponse(teksPesan, ekstraksi.code || 'LLM_UNAVAILABLE'))
       }
 
       const data = normalisasiEkstraksi(ekstraksi.data)
-      // Terlihat di log dev server: penyedia mana yang menjawab (tanpa kunci API).
+      // Terlihat di log server: penyedia mana yang menjawab (tanpa kunci API).
       console.log(`[Chat] ekstraksi via ${ekstraksi.provider} (${ekstraksi.model})`)
 
       if (!data.data_cukup) {
@@ -412,31 +586,38 @@ export function buatHandlerChat(deps = {}) {
         )
       }
 
-      // 2. Kalkulasi deterministik oleh mesin Faraid terpadu.
+      // 2. Kalkulasi deterministik oleh mesin Faraid terpadu (lib/faraidhLokal.js).
       const hitung = await hitungFaraidFn({
         ahli_waris: data.ahli_waris,
         total_harta: tirkah.total,
       })
 
       if (!hitung.ok) {
-        console.error('[Chat] Mesin hitung Faraid gagal:', hitung.code, hitung.error)
-        return res.status(200).json(responsMockFaraid(hitung.error))
+        console.error('[Chat] Mesin hitung Faraid gagal:', hitung.code, sanitasiTeksLogLlm(hitung.error))
+        return res.status(200).json(responsMockFaraid(hitung.code || 'FARAID_ERROR'))
       }
 
       const hasil = petakanHasil(hitung.data, data, tirkah.total, tirkah.catatan)
 
-      // 3. LLM hanya menyusun narasi dalil dari hasil hitung. Angka tidak diubah.
-      const penjelasan = await jelaskanHasilFn({
-        pesan: teksPesan,
-        riwayat: riwayatAman,
-        data,
-        hasilHitung: hitung.data,
-        tirkah: tirkah.total,
-        catatanTirkah: tirkah.catatan,
-      })
+      // 3. LLM hanya menyusun narasi dalil dari hasil hitung jika sisa waktu >= 3s. Angka tidak diubah.
+      const sisaPenjelasan = sisaWaktu()
+      let penjelasan
+      if (sisaPenjelasan < SISA_MIN_PENJELASAN_MS) {
+        penjelasan = { ok: false, code: 'DEADLINE_EXCEEDED', error: 'Sisa deadline tidak mencukupi untuk narasi LLM' }
+      } else {
+        penjelasan = await jelaskanHasilFn({
+          pesan: teksPesan,
+          riwayat: riwayatAman,
+          data,
+          hasilHitung: hitung.data,
+          tirkah: tirkah.total,
+          catatanTirkah: tirkah.catatan,
+          paguTotalMs: Math.min(BATAS_PENJELASAN_MS, sisaPenjelasan),
+        })
+      }
 
       if (!penjelasan.ok) {
-        console.error('[Chat] Penjelasan LLM gagal:', penjelasan.code, penjelasan.error)
+        console.error('[Chat] Penjelasan LLM gagal:', penjelasan.code, sanitasiTeksLogLlm(penjelasan.error))
       }
 
       const narasi =
@@ -455,6 +636,9 @@ export function buatHandlerChat(deps = {}) {
           ? penjelasan.data.sumber.trim()
           : SUMBER_DEFAULT
 
+      const catatanDiagnostikPenjelasan =
+        !penjelasan.ok && !apakahModeProduksiLlm() ? sanitasiTeksLogLlm(penjelasan.code || 'LLM_UNAVAILABLE') : ''
+
       return res.status(200).json({
         balas: narasi,
         tanya_lanjutan: penjelasan.ok ? daftarTeks(penjelasan.data.tanya_lanjutan, 3) : [],
@@ -467,14 +651,15 @@ export function buatHandlerChat(deps = {}) {
         penyedia: penjelasan.ok ? penjelasan.provider : null,
         ...(penjelasan.ok
           ? {}
-          : { catatanServer: `${penjelasan.code}: ${penjelasan.error}`, penjelasanMock: true }),
+          : {
+              penjelasanMock: true,
+              ...(catatanDiagnostikPenjelasan ? { catatanServer: catatanDiagnostikPenjelasan } : {}),
+            }),
       })
     } catch (galat) {
-      // Jangan pernah menampilkan layar error ke user saat demo.
-      console.error('[Chat] Error tak terduga:', galat)
-      return res
-        .status(200)
-        .json(mockResponse(teksPesan, `INTERNAL: ${galat?.message || galat}`))
+      // Catat error tersanitasi di server tanpa mengekspos galat internal ke klien produksi (F6-M02).
+      console.error('[Chat] Error tak terduga:', sanitasiTeksLogLlm(galat?.message || galat?.name || 'Error'))
+      return res.status(200).json(mockResponse(teksPesan, 'INTERNAL'))
     }
   }
 }

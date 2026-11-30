@@ -894,6 +894,7 @@ test('BB-AUTH-20 & WB-AUTH-08 & WB-AUTH-09: Proteksi 401, isolasi data antar-pen
 
   const mockQuery = async (sql, params = []) => {
     const q = sql.replace(/\s+/g, ' ').trim()
+    if (q.includes('auth_rate_limits')) throw new Error('USE_MEMORY_RATE_LIMIT')
     if (q.includes('FROM auth_sessions s JOIN users u') && q.includes('WHERE s.id = $1 AND s.user_id = $2')) {
       const [sid, uid] = params
       const baris = authSessionsAktif.get(sid)
