@@ -19,7 +19,8 @@ Tidak ada duplikasi dengan endpoint bisnis yang sudah ada (`/api/chat`, `/api/ri
 | 5 | `POST` | `/api/auth/refresh` | `api/auth/[action].js` | **Terimplementasi** | Cookie `warismu_rt` + Same-Origin | Maks 30 req / 15 menit per IP |
 | 6 | `POST` | `/api/auth/logout` | `api/auth/[action].js` | **Terimplementasi** | Cookie `warismu_rt` + Same-Origin | Maks 20 req / 15 menit per IP |
 | 7 | `POST` | `/api/auth/forgot-password` | `api/auth/[action].js` | **Terimplementasi** | Publik | Maks 1 req / 60 detik & 3 req / 15 menit per Email/IP |
-| 8 | `POST` | `/api/auth/reset-password` | `api/auth/[action].js` | **Terimplementasi** | Publik (Token) | Maks 5 req / 15 menit per IP |
+| 8 | `POST` | `/api/auth/validate-reset-token` | `api/auth/[action].js` | **Terimplementasi (Baru)** | Publik (Token) | Maks 15 req / 15 menit per IP |
+| 9 | `POST` | `/api/auth/reset-password` | `api/auth/[action].js` | **Terimplementasi** | Publik (Token) | Maks 5 req / 15 menit per IP |
 
 ---
 
@@ -226,9 +227,9 @@ Tidak ada duplikasi dengan endpoint bisnis yang sudah ada (`/api/chat`, `/api/ri
 ---
 
 ### 2.7. `POST /api/auth/forgot-password`
-- **Tujuan:** Menerima alamat email pengguna yang lupa password, menerbitkan token reset password satu kali pakai (berlaku 45 menit, disimpan sebagai hash SHA-256), dan mengirimkan tautan reset password ke email tersebut.
+- **Tujuan:** Menerima alamat email pengguna yang lupa password, memvalidasi kesiapan provider email nyata (`BREVO_API_KEY` / `RESEND_API_KEY` — **tanpa Console Fallback / sukses palsu**), menerbitkan token reset password satu kali pakai secara atomik dalam transaksi SQL (berlaku **30 menit** secara default via `PASSWORD_RESET_TTL_MINUTES`, disimpan sebagai hash SHA-256), dan mengirimkan tautan reset password HTTPS ke email tersebut. Hanya mengirim token untuk akun berstatus `active` & terverifikasi (tidak membypass verifikasi email).
 - **Persyaratan Autentikasi:** Publik.
-- **Pembatasan Permintaan (Rate Limit):** Maksimal 1 permintaan per 60 detik dan 3 permintaan per 15 menit per Email dan per IP.
+- **Pembatasan Permintaan (Rate Limit):** Maksimal 1 permintaan per 60 detik dan 3 permintaan per 15 menit per Email, serta 5 per 15 menit per IP.
 - **Validasi Input:**
   - `email`: Wajib, dinormalisasi `trim().toLowerCase()`, format email valid.
 - **Request Body:**
@@ -246,21 +247,35 @@ Tidak ada duplikasi dengan endpoint bisnis yang sudah ada (`/api/chat`, `/api/ri
   }
   ```
 - **Kemungkinan HTTP Status Code:**
-  - `200 OK`: Selalu dikembalikan baik email terdaftar maupun tidak terdaftar (mencegah *account enumeration*).
+  - `200 OK`: Selalu dikembalikan baik email terdaftar (aktif), belum terverifikasi, maupun tidak terdaftar (mencegah *account enumeration*). Token **tidak pernah** dikembalikan pada respons API maupun dicetak ke log.
   - `400 Bad Request`: Format email tidak valid.
   - `429 Too Many Requests`: Melewati batas permintaan (`retryAfterSeconds`).
-  - `503 Service Unavailable`: Layanan pengiriman email eksternal gagal dihubungi.
+  - `503 Service Unavailable`: Provider email belum dikonfigurasi (`BREVO_API_KEY`/`RESEND_API_KEY` kosong) atau gagal dihubungi (token yang belum terkirim langsung diinvalidasi di database).
 
 ---
 
-### 2.8. `POST /api/auth/reset-password`
-- **Tujuan:** Memvalidasi token reset password, memperbarui `password_hash` pengguna dengan bcrypt cost 10, menandai token telah digunakan, dan **mencabut seluruh sesi aktif pengguna di semua perangkat** (`UPDATE auth_sessions SET revoked_at = now(), revoke_reason = 'password_reset' WHERE user_id = $1 AND revoked_at IS NULL`). Tidak menerbitkan token login baru.
+### 2.8. `POST /api/auth/validate-reset-token`
+- **Tujuan:** Memvalidasi keabsahan token reset password secara *read-only* saat halaman `/#/reset-password?token=...` dibuka, tanpa menandai token sudah digunakan dan tanpa membocorkan PII pengguna.
+- **Persyaratan Autentikasi:** Publik (menggunakan token reset).
+- **Pembatasan Permintaan (Rate Limit):** Maksimal 15 permintaan per 15 menit per IP.
+- **Request Body:** `{ "token": "<64-char-hex-token>" }`
+- **Response Sukses (`200 OK`):** `{ "ok": true, "valid": true, "expiresAt": "2026-11-29T11:30:00.000Z" }`
+- **Kemungkinan HTTP Status Code:**
+  - `200 OK`: Token valid dan masih aktif.
+  - `400 Bad Request`: `INVALID_TOKEN` atau `TOKEN_ALREADY_USED`.
+  - `410 Gone`: `TOKEN_EXPIRED` (melewati batas waktu 30 menit).
+  - `429 Too Many Requests`: `RATE_LIMITED`.
+
+---
+
+### 2.9. `POST /api/auth/reset-password`
+- **Tujuan:** Memvalidasi token reset password, lalu secara **atomik dalam satu transaksi SQL (`BEGIN` → `COMMIT` / `ROLLBACK`)**: (1) mengklaim token secara kondisional (`WHERE id = $1 AND used_at IS NULL RETURNING id` — anti-TOCTOU), (2) memperbarui `password_hash` (bcrypt cost 10) hanya untuk akun `active` & terverifikasi (tidak menonaktifkan verifikasi email), dan (3) **mencabut seluruh sesi aktif pengguna di semua perangkat** (`UPDATE auth_sessions SET revoked_at = now(), revoke_reason = 'password_reset' WHERE user_id = $1 AND revoked_at IS NULL`). Tidak menerbitkan token login baru (tanpa *auto-login*).
 - **Persyaratan Autentikasi:** Publik (menggunakan token reset).
 - **Pembatasan Permintaan (Rate Limit):** Maksimal 5 permintaan per 15 menit per IP.
 - **Validasi Input:**
   - `token`: Wajib, string hex 64 karakter.
   - `password`: Wajib, 8–72 karakter, kombinasi huruf dan angka.
-  - `confirmPassword`: Wajib, harus sama persis dengan `password`.
+  - `confirmPassword`: Wajib (string), harus sama persis dengan `password`.
 - **Request Body:**
   ```json
   {
@@ -277,17 +292,15 @@ Tidak ada duplikasi dengan endpoint bisnis yang sudah ada (`/api/chat`, `/api/ri
   ```json
   {
     "ok": true,
-    "message": "Password berhasil diperbarui dan seluruh sesi lama telah dikeluarkan. Silakan masuk dengan password baru Anda."
+    "message": "Password berhasil diperbarui dan seluruh sesi perangkat lama telah dikeluarkan. Silakan masuk dengan password baru Anda."
   }
   ```
 - **Kemungkinan HTTP Status Code:**
   - `200 OK`: Password berhasil di-reset dan seluruh sesi dicabut.
-  - `400 Bad Request`:
-    - Password lemah / konfirmasi tidak cocok (`VALIDATION_ERROR`).
-    - Token tidak ditemukan (`INVALID_TOKEN`).
-    - Token sudah pernah dipakai (`TOKEN_ALREADY_USED`).
-  - `410 Gone`: Token reset telah melewati batas waktu 45 menit (`TOKEN_EXPIRED`).
-  - `429 Too Many Requests`: Terlalu banyak percobaan per IP.
+  - `400 Bad Request`: `VALIDATION_ERROR`, `INVALID_TOKEN`, atau `TOKEN_ALREADY_USED`.
+  - `403 Forbidden`: `ACCOUNT_NOT_ELIGIBLE` (akun belum terverifikasi atau suspended).
+  - `410 Gone`: `TOKEN_EXPIRED` (melewati batas waktu 30 menit).
+  - `429 Too Many Requests`: `RATE_LIMITED`.
 
 ---
 

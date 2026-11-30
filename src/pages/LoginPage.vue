@@ -183,7 +183,7 @@ async function kirimUlangVerifikasi() {
               to="/lupa-password"
               class="text-xs font-bold text-forest-800 hover:text-forest-950 hover:underline"
             >
-              Lupa password?
+              Lupa Password?
             </RouterLink>
           </div>
           <div class="relative">

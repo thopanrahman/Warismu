@@ -32,7 +32,7 @@ Rancangan ini disusun dengan mematuhi seluruh batasan proyek WarisMu:
 | **Access Token (JWT)** | 15 menit | **15 menit (`900s`)** | Sangat ideal. Sesi konsultasi faraid rata-rata berlangsung 5–20 menit. Jika akun dicabut/reset password, jendela akses maksimum token lama hanya 15 menit, sementara pengguna aktif tidak terganggu karena `panggilApi()` melakukan *silent refresh* otomatis. |
 | **Refresh Token** | 7 hari | **7 hari (`604800s`)** | Seimbang antara kenyamanan keluarga yang kembali berkonsultasi di akhir pekan berikutnya dan keamanan perangkat bersama. Setiap kali dipakai, token dirotasi (*Refresh Token Rotation*). |
 | **Token Verifikasi Email** | 24 jam | **24 jam (`86400s`)** | Memberi waktu cukup bagi pengguna yang tidak langsung membuka kotak masuk email, sambil membatasi umur tautan yang belum terpakai. |
-| **Token Reset Password** | 30–60 menit | **45 menit (`2700s`)** | Titik tengah optimal dari rentang 30–60 menit: cukup longgar bila ada jeda pengiriman email 1–3 menit, namun cukup singkat untuk meminimalkan risiko penyalahgunaan tautan reset. |
+| **Token Reset Password** | 30–60 menit | **30 menit (`1800s`, env `PASSWORD_RESET_TTL_MINUTES`)** | Cukup untuk menerima dan membuka tautan email, sambil meminimalkan jendela paparan token reset password. |
 
 ### 2.2. Penyimpanan Token & Keamanan Cookie
 1. **Access Token (JWT HS256):**

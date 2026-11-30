@@ -31,7 +31,7 @@ Mengacu pada [docs/design/DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md):
 - **Autentikasi Dual-Token & Keamanan (`/daftar`, `/masuk`, `/verifikasi-email`, `/lupa-password`, `/reset-password`):**
   - Verifikasi email wajib sebelum login (token 256-bit hash SHA-256, TTL 24 jam, *single-use*, resend cooldown 60 detik).
   - Short-lived Access Token JWT HS256 (15 menit, disimpan di memori JS — bukan `localStorage`) + Long-lived Refresh Token (7 hari, cookie `HttpOnly; SameSite=Lax; Path=/api/auth`, rotasi atomik dalam transaksi SQL `BEGIN/COMMIT`, deteksi *token reuse* per `family_id`, proteksi CSRF *same-origin*).
-  - Reset password berbasis tautan email (TTL 45 menit, mencabut seluruh sesi perangkat, tanpa *auto-login*).
+  - Lupa & Reset Password berbasis tautan email nyata via Brevo/Resend (**tanpa Console Fallback / sukses palsu**, TTL **30 menit**, pre-validasi token lewat `POST /api/auth/validate-reset-token`, pembaruan password & pencabutan seluruh sesi perangkat secara atomik dalam transaksi SQL, tanpa *auto-login*, tanpa membypass verifikasi email).
   - Rate limiting sliding-window berbasis PostgreSQL `auth_rate_limits` (+ fallback memori).
   - Migrasi otomatis sesi chat tamu (`migrasiSesiTamu`) saat login pertama kali setelah verifikasi.
 - **Pustaka Faraid (`/panduan`, `/panduan/:id`):** 15 artikel edukasi fikih faraid & KHI dengan filter kategori dan dalil Arab.
@@ -83,7 +83,8 @@ cp .env.example .env.local
 ```
 Isi `.env.local` (jangan pernah commit file ini):
 - Wajib untuk Database & Auth: `DATABASE_URL` (Supabase pooler port `6543` + `?pgbouncer=true`), `JWT_SECRET` (string acak ≥32 karakter), `APP_BASE_URL=http://localhost:5173`.
-- Opsional Email: `EMAIL_PROVIDER=brevo` + `BREVO_API_KEY` (bila kosong saat lokal, tautan verifikasi/reset otomatis dicetak ke terminal).
+- Wajib untuk Email Transaksional (Verifikasi Email & Reset Password): `EMAIL_PROVIDER=brevo` + `BREVO_API_KEY` (atau `RESEND_API_KEY`) dan `EMAIL_FROM_ADDRESS`. **Tidak ada Console Fallback / dummy success:** bila API key kosong, endpoint forgot-password & resend mengembalikan `503 EMAIL_SERVICE_UNAVAILABLE`.
+- Uji email nyata setelah API key diisi: `node tests/integration/email-real.integration.mjs email-tujuan@domain.com`.
 - LLM Fallback: `LLM_PROVIDER_ORDER=gemini,deepseek,openrouter,nvidia`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`.
 
 Jalankan server lokal (wajib gunakan `npm run dev`, bukan `npm run preview`, agar middleware API lokal aktif):
@@ -98,7 +99,7 @@ Jalankan berurutan di **Supabase SQL Editor** (semua idempotent / aman dijalanka
 
 ### 3. Pengujian & Build Produksi
 ```bash
-npm test          # Menjalankan 42 unit & integration tests (Faraid, Auth/Security, AI Fallback)
+npm test          # Menjalankan 47 unit & integration tests (Faraid, Auth/Security, Forgot Password, AI Fallback)
 npm run build     # Verifikasi bundle produksi Vite ke dist/
 ```
 

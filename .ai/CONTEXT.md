@@ -31,7 +31,7 @@
 │   └── CONTEXT.md                         # Dokumen konteks arsitektur ini
 ├── api/                                   # Vercel Serverless Functions (Node.js ESM)
 │   ├── auth/
-│   │   ├── [action].js                    # Router terpadu 8 endpoint /api/auth/* (register, verify-email, resend-verification, login, refresh, logout, forgot-password, reset-password)
+│   │   ├── [action].js                    # Router terpadu 9 endpoint /api/auth/* (register, verify-email, resend-verification, login, refresh, logout, forgot-password, validate-reset-token, reset-password)
 │   │   ├── login.js                       # Wrapper POST /api/auth/login -> [action].js
 │   │   └── register.js                    # Wrapper POST /api/auth/register -> [action].js
 │   ├── lib/
@@ -41,7 +41,7 @@
 │   │   ├── faraidh.js                     # Normalisasi 23 field ahli waris & wrapper hitungFaraid()
 │   │   ├── faraidhLokal.js                # Mesin hitung faraid deterministik terpadu (Single Source of Truth backend & frontend)
 │   │   ├── llmRouter.js                   # Router multi-LLM dengan fallback berantai, fail-fast & key guard
-│   │   ├── mailer.js                      # Adapter email transaksional (Brevo HTTP API -> Resend -> Console fallback)
+│   │   ├── mailer.js                      # Adapter email transaksional nyata (Brevo HTTP API / Resend HTTP API — tanpa Console Fallback)
 │   │   └── rateLimit.js                   # Sliding-window rate limiter berbasis tabel PostgreSQL auth_rate_limits
 │   ├── chat.js                            # POST /api/chat (orkestrator hybrid QnA / Ekstraksi -> Faraidh -> Narasi)
 │   ├── laporan.js                         # POST /api/laporan (simpan laporan jawaban AI ke tabel reports)

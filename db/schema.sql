@@ -109,3 +109,5 @@ CREATE TABLE IF NOT EXISTS auth_rate_limits (
 CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_window ON auth_rate_limits (window_start);
 CREATE INDEX IF NOT EXISTS idx_sessions_user_created ON sessions (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_user_id ON reports (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_active_lookup ON auth_tokens (token_hash, purpose) WHERE used_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_active_user ON auth_sessions (user_id) WHERE revoked_at IS NULL;

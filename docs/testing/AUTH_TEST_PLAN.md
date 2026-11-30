@@ -62,7 +62,15 @@ Seluruh suite pengujian kini dijalankan melalui `npm test` (`node --test tests/*
 | `tests/faraid.golden.test.js` | Golden Test Dataset Faraid (TC-01 s/d TC-26): Ashabul Furudh, Ashabah, Hijab, Aul, Radd (dengan/tanpa pasangan), Gharrawain, Musytarakah, Tirkah, Validasi Input, Pembulatan, & Paritas 100% Backend-Frontend | 26 | **26 PASS / 0 FAIL** |
 | `tests/auth.test.js` | Siklus Autentikasi Dual-Token (BB-AUTH-01 s/d BB-AUTH-21), White Box Unit (WB-AUTH-01 s/d WB-AUTH-09), Atomisitas Transaksi Rollback (`WB-AUTH-05`), CSRF Same-Origin (`WB-AUTH-05c`), Proteksi 401 & Isolasi `/api/riwayat` & `/api/laporan`, Interceptor Auto-Refresh `panggilApi()` (`WB-AUTH-07`) | 10 | **10 PASS / 0 FAIL** |
 | `tests/ai-chat.test.js` | Deteksi Intent Q&A vs Cerita Kasus (`AI-01`), Fallback Multi-LLM Gemini → DeepSeek → OpenRouter (`AI-02`), Fail-Fast NVIDIA (`AI-03`), Key Guard OpenRouter/OpenAI (`AI-04`), Hybrid Deterministic Guardrail & Fallback Narasi (`AI-05`), Zero-Crash Mock Labeling (`AI-06`) | 6 | **6 PASS / 0 FAIL** |
-| **Total Otomatis** | | **42** | **42 PASS / 0 FAIL** |
+| `tests/forgot-password.test.js` | Pengujian Khusus Forgot & Reset Password (15 skenario `FP-01` s/d `FP-15`): email terdaftar/tak terdaftar (anti-enumerasi), validasi email, `validate-reset-token` (valid/invalid/expired/used), reset atomik + rollback, login sandi baru vs lama, konfirmasi wajib, rate limit, Brevo/Resend mock + HTTPS prod, penolakan tanpa Console Fallback/dummy success (`503`), 0 token di log, & invalidasi seluruh sesi lama | 5 suite (15 skenario) | **5 PASS / 0 FAIL** |
+| **Total Otomatis** | | **47** | **47 PASS / 0 FAIL** |
+
+### Skrip Pengujian Integrasi Email Nyata (Terpisah dari `npm test`)
+Setelah mengisi `BREVO_API_KEY` atau `RESEND_API_KEY` beserta `APP_BASE_URL` & `EMAIL_FROM_ADDRESS` di `.env.local`, jalankan:
+```bash
+node tests/integration/email-real.integration.mjs alamat-anda@email.com
+```
+Skrip hanya melaporkan `[PASS]` jika provider HTTP API nyata (Brevo/Resend) mengembalikan respons sukses `2xx`, dan mengembalikan `[BLOCKED]` (exit code 2) apabila kunci API belum tersedia.
 
 ### Pengujian yang Berstatus `BLOCKED` (Memerlukan Lingkungan / Akses Eksternal)
 1. **Live Supabase Migration & End-to-End DB Test:** Eksekusi `001_auth_enhancement.sql` & `002_rls_and_indexes.sql` pada instance Supabase remote serta uji query live tidak dijalankan dari lingkungan terisolasi — wajib dijalankan manual oleh pemilik proyek di Supabase SQL Editor.

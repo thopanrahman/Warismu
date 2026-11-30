@@ -106,10 +106,30 @@ function buatDatabaseTiruan() {
       return { rowCount: 0, rows: [] }
     }
 
-    // 5. UPDATE auth_tokens SET used_at = now()
+    // 5. UPDATE auth_tokens SET used_at = now() (per id, token_hash, atau user_id)
     if (q.startsWith('UPDATE auth_tokens SET used_at = now()')) {
-      const userId = params[0]
       const purpose = q.includes("'email_verification'") ? 'email_verification' : 'password_reset'
+      if (q.includes('WHERE id = $1')) {
+        const tokenId = params[0]
+        const t = authTokens.get(tokenId)
+        if (t && t.purpose === purpose && !t.used_at) {
+          t.used_at = new Date().toISOString()
+          return { rowCount: 1, rows: [{ id: t.id }] }
+        }
+        return { rowCount: 0, rows: [] }
+      }
+      if (q.includes('WHERE token_hash = $1')) {
+        const tokenHash = params[0]
+        let count = 0
+        for (const t of authTokens.values()) {
+          if (t.token_hash === tokenHash && t.purpose === purpose && !t.used_at) {
+            t.used_at = new Date().toISOString()
+            count++
+          }
+        }
+        return { rowCount: count, rows: [] }
+      }
+      const userId = params[0]
       let count = 0
       for (const t of authTokens.values()) {
         if (t.user_id === userId && t.purpose === purpose && !t.used_at) {
@@ -131,17 +151,15 @@ function buatDatabaseTiruan() {
       return { rowCount: 1, rows: [u] }
     }
 
-    // 7. UPDATE users SET password_hash = $2 (reset password)
+    // 7. UPDATE users SET password_hash = $2 (reset password — wajib akun active & terverifikasi)
     if (q.startsWith('UPDATE users SET password_hash = $2')) {
       const [userId, hashBaru] = params
       const u = users.get(userId)
-      if (!u) return { rowCount: 0, rows: [] }
+      if (!u || u.status !== 'active' || !u.email_verified_at) return { rowCount: 0, rows: [] }
       u.password_hash = hashBaru
       u.password_changed_at = new Date().toISOString()
-      u.status = 'active'
-      u.email_verified_at = u.email_verified_at || new Date().toISOString()
       u.updated_at = new Date().toISOString()
-      return { rowCount: 1, rows: [u] }
+      return { rowCount: 1, rows: [{ id: u.id }] }
     }
 
     // 8. INSERT INTO auth_sessions

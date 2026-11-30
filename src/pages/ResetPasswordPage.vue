@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { bersihkanSesiLokal } from '../lib/akun.js'
 import BrandLogo from '../components/BrandLogo.vue'
@@ -8,6 +8,9 @@ const route = useRoute()
 const router = useRouter()
 
 const token = computed(() => String(route.query.token || '').trim())
+const statusToken = ref('memeriksa') // 'memeriksa' | 'valid' | 'tidak_valid' | 'galat_jaringan'
+const pesanStatusToken = ref('Sedang memeriksa keabsahan tautan reset password Anda…')
+
 const password = ref('')
 const confirmPassword = ref('')
 const lihatSandi = ref(false)
@@ -16,6 +19,7 @@ const galat = ref('')
 const kodeGalat = ref('')
 const sibuk = ref(false)
 const berhasil = ref(false)
+let timerRedirect = null
 
 const BATAS_WAKTU_API = 10_000
 const PESAN_KONEKSI = 'Gagal terhubung ke server. Coba lagi nanti.'
@@ -29,17 +33,77 @@ const konfirmasiTidakCocok = computed(
   () => confirmPassword.value.length > 0 && confirmPassword.value !== password.value,
 )
 
-const tokenRusakAtauKedaluwarsa = computed(() =>
-  ['INVALID_TOKEN', 'TOKEN_EXPIRED', 'TOKEN_ALREADY_USED'].includes(kodeGalat.value),
+const judulTokenTidakValid = computed(() => {
+  if (kodeGalat.value === 'TOKEN_EXPIRED') return 'Tautan Reset Telah Kedaluwarsa'
+  if (kodeGalat.value === 'TOKEN_ALREADY_USED') return 'Tautan Reset Sudah Digunakan'
+  return 'Tautan Reset Tidak Valid'
+})
+
+async function periksaTokenReset() {
+  galat.value = ''
+  kodeGalat.value = ''
+
+  if (!token.value) {
+    statusToken.value = 'tidak_valid'
+    kodeGalat.value = 'INVALID_TOKEN'
+    pesanStatusToken.value =
+      'Tautan reset password tidak lengkap atau tidak valid. Silakan minta tautan baru.'
+    return
+  }
+
+  statusToken.value = 'memeriksa'
+  pesanStatusToken.value = 'Sedang memeriksa keabsahan tautan reset password Anda…'
+
+  const kendali = new AbortController()
+  const batas = setTimeout(() => kendali.abort(), BATAS_WAKTU_API)
+
+  try {
+    const res = await fetch('/api/auth/validate-reset-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: token.value }),
+      signal: kendali.signal,
+    })
+
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.valid) {
+      statusToken.value = 'tidak_valid'
+      kodeGalat.value = data.code || 'INVALID_TOKEN'
+      pesanStatusToken.value =
+        data.error ||
+        'Tautan pengaturan ulang password ini tidak valid, sudah pernah digunakan, atau telah kedaluwarsa.'
+      return
+    }
+
+    statusToken.value = 'valid'
+  } catch {
+    statusToken.value = 'galat_jaringan'
+    pesanStatusToken.value =
+      'Gagal menghubungi server untuk memverifikasi tautan reset. Periksa koneksi internet Anda lalu coba lagi.'
+  } finally {
+    clearTimeout(batas)
+  }
+}
+
+onMounted(periksaTokenReset)
+watch(
+  () => route.query.token,
+  (baru, lama) => {
+    if (baru !== lama && !berhasil.value) {
+      periksaTokenReset()
+    }
+  },
 )
+onUnmounted(() => clearTimeout(timerRedirect))
 
 async function simpanPasswordBaru() {
   galat.value = ''
   kodeGalat.value = ''
 
   if (!token.value) {
+    statusToken.value = 'tidak_valid'
     kodeGalat.value = 'INVALID_TOKEN'
-    galat.value = 'Tautan reset password tidak lengkap atau tidak valid.'
+    pesanStatusToken.value = 'Tautan reset password tidak lengkap atau tidak valid.'
     return
   }
   if (!SANDI_KUAT.test(password.value)) {
@@ -71,15 +135,22 @@ async function simpanPasswordBaru() {
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
       kodeGalat.value = data.code || ''
+      if (['INVALID_TOKEN', 'TOKEN_EXPIRED', 'TOKEN_ALREADY_USED'].includes(data.code)) {
+        statusToken.value = 'tidak_valid'
+        pesanStatusToken.value =
+          data.error ||
+          'Tautan reset password sudah tidak berlaku. Silakan minta tautan baru.'
+        return
+      }
       throw new Error(data.error || 'Gagal memperbarui password.')
     }
 
     // Pastikan tidak ada sesi lokal lama yang tertinggal (tidak ada auto-login)
     bersihkanSesiLokal()
     berhasil.value = true
-    setTimeout(() => {
+    timerRedirect = setTimeout(() => {
       router.push('/masuk?reset=1')
-    }, 1800)
+    }, 2000)
   } catch (e) {
     const gagalKoneksi = e?.name === 'AbortError' || e?.name === 'TypeError'
     galat.value = gagalKoneksi ? PESAN_KONEKSI : e?.message || PESAN_KONEKSI
@@ -111,17 +182,47 @@ async function simpanPasswordBaru() {
         </RouterLink>
       </div>
 
-      <!-- STATE 2: TOKEN TIDAK ADA / KEDALUWARSA -->
-      <div v-else-if="!token || tokenRusakAtauKedaluwarsa" class="text-center space-y-4 py-2">
+      <!-- STATE 2: MEMERIKSA TOKEN -->
+      <div v-else-if="statusToken === 'memeriksa'" class="text-center py-6 space-y-3">
+        <BrandLogo class="w-12 h-12 mx-auto mb-2" />
+        <i class="fa-solid fa-circle-notch fa-spin text-2xl text-forest-800"></i>
+        <h1 class="font-display font-bold text-xl text-forest-950">Memeriksa Tautan Reset…</h1>
+        <p class="text-xs text-ink-600 leading-relaxed">{{ pesanStatusToken }}</p>
+      </div>
+
+      <!-- STATE 3: GALAT JARINGAN SAAT VALIDASI TOKEN -->
+      <div v-else-if="statusToken === 'galat_jaringan'" class="text-center space-y-4 py-2">
+        <span class="w-16 h-16 rounded-2xl bg-dalil-50 text-dalil-700 border border-dalil-200 grid place-items-center text-3xl mx-auto">
+          <i class="fa-solid fa-wifi"></i>
+        </span>
+        <h1 class="font-display font-bold text-2xl text-forest-950">Koneksi Terganggu</h1>
+        <p class="text-xs sm:text-sm text-ink-600 leading-relaxed">{{ pesanStatusToken }}</p>
+        <div class="pt-2 space-y-2.5">
+          <button
+            type="button"
+            class="w-full h-11 rounded-xl bg-forest-900 text-white text-xs font-bold shadow-subtle hover:bg-forest-800 transition-all flex items-center justify-center gap-2"
+            @click="periksaTokenReset"
+          >
+            <i class="fa-solid fa-rotate-right text-xs"></i>
+            <span>Coba Periksa Ulang</span>
+          </button>
+          <RouterLink
+            to="/masuk"
+            class="block text-xs font-bold text-forest-900 hover:underline pt-1"
+          >
+            &larr; Kembali ke Halaman Masuk
+          </RouterLink>
+        </div>
+      </div>
+
+      <!-- STATE 4: TOKEN TIDAK ADA / TIDAK VALID / KEDALUWARSA / SUDAH DIPAKAI -->
+      <div v-else-if="statusToken === 'tidak_valid'" class="text-center space-y-4 py-2">
         <span class="w-16 h-16 rounded-2xl bg-danger-soft text-danger grid place-items-center text-3xl mx-auto">
           <i class="fa-solid fa-link-slash"></i>
         </span>
-        <h1 class="font-display font-bold text-2xl text-forest-950">Tautan Reset Tidak Berlaku</h1>
+        <h1 class="font-display font-bold text-2xl text-forest-950">{{ judulTokenTidakValid }}</h1>
         <p class="text-xs sm:text-sm text-ink-600 leading-relaxed">
-          {{
-            galat ||
-            'Tautan pengaturan ulang password ini tidak valid, sudah pernah digunakan, atau telah melewati batas waktu 45 menit.'
-          }}
+          {{ pesanStatusToken }}
         </p>
         <div class="pt-2 space-y-2.5">
           <RouterLink
@@ -140,7 +241,7 @@ async function simpanPasswordBaru() {
         </div>
       </div>
 
-      <!-- STATE 3: FORM PASSWORD BARU -->
+      <!-- STATE 5: FORM PASSWORD BARU (TOKEN TERVERIFIKASI VALID) -->
       <template v-else>
         <div class="text-center mb-6">
           <BrandLogo class="w-12 h-12 mx-auto mb-3" />
@@ -231,6 +332,12 @@ async function simpanPasswordBaru() {
             <i v-if="sibuk" class="fa-solid fa-circle-notch fa-spin text-xs"></i>
             <span>{{ sibuk ? 'Menyimpan…' : 'Simpan Password Baru' }}</span>
           </button>
+
+          <div class="text-center pt-2">
+            <RouterLink to="/masuk" class="text-xs font-bold text-forest-900 hover:underline">
+              &larr; Kembali ke Halaman Masuk
+            </RouterLink>
+          </div>
         </form>
       </template>
     </div>
