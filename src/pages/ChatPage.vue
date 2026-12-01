@@ -539,9 +539,9 @@ async function hapusSemua() {
         <BrandLogo class="w-8 h-8 sm:w-9 sm:h-9" />
 
         <div class="min-w-0">
-          <p class="font-display font-bold leading-tight truncate text-forest-950 text-sm sm:text-base">
+          <h1 class="font-display font-bold leading-tight truncate text-forest-950 text-sm sm:text-base">
             Konsultasi Waris AI
-          </p>
+          </h1>
           <p
             v-if="sedangMengetik"
             class="text-xs font-semibold flex items-center gap-1.5 text-forest-700"

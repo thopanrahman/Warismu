@@ -41,6 +41,18 @@ defineEmits(['buka-modal'])
             <span>Konsultasi AI</span>
           </RouterLink>
         </div>
+
+        <!-- Tautan Edukasi Ringkas (Memicu InfoModal) -->
+        <div class="mt-5">
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-forest-800 hover:text-forest-950 underline underline-offset-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest-900/30 rounded-md"
+            @click="$emit('buka-modal')"
+          >
+            <i class="fa-solid fa-circle-question text-xs text-forest-700" aria-hidden="true"></i>
+            <span>Apa itu Ilmu Faraid?</span>
+          </button>
+        </div>
       </div>
     </div>
   </section>
