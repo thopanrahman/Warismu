@@ -1,12 +1,16 @@
 <script setup>
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import BrandLogo from './BrandLogo.vue'
+import { pecahSegmenTeks } from '../lib/chatStream.js'
 
 const props = defineProps({
   bubble: { type: Object, required: true },
   interaktif: { type: Boolean, default: true },
 })
 const emit = defineEmits(['laporkan', 'kirim-lanjut'])
+
+const sedangStream = computed(() => props.bubble?.streaming === true)
+const segmenTeks = computed(() => pecahSegmenTeks(props.bubble?.teks || ''))
 
 const tersalin = ref(false)
 let timerSalin = null
@@ -58,6 +62,8 @@ watch(
 const tampilKartuPelengkap = computed(() => {
   return (
     props.bubble.peran === 'bot' &&
+    !sedangStream.value &&
+    !props.bubble.terputus &&
     !props.bubble.hasil &&
     !props.bubble.selesai &&
     props.bubble.mode !== 'qna'
@@ -65,6 +71,7 @@ const tampilKartuPelengkap = computed(() => {
 })
 
 const daftarPertanyaanKlik = computed(() => {
+  if (sedangStream.value || props.bubble.terputus) return []
   if (!Array.isArray(props.bubble.tanya_lanjutan)) return []
   return props.bubble.tanya_lanjutan.filter((t) => typeof t === 'string' && t.trim())
 })
@@ -217,23 +224,56 @@ onUnmounted(() => clearTimeout(timerSalin))
   </div>
 
   <!-- Bubble BOT: Kiri, Clean White Card + Logo -->
-  <div v-else class="flex justify-start gap-3 my-3">
+  <div v-else class="flex justify-start gap-3 my-3" :data-streaming="sedangStream ? 'true' : 'false'">
     <BrandLogo class="w-8 h-8 sm:w-9 sm:h-9 shrink-0 mt-1" />
     <div
-      class="max-w-[94%] sm:max-w-[85%] bg-white text-ink-900 border border-forest-900/10 rounded-2xl rounded-tl-sm p-5 sm:p-6 shadow-card space-y-4"
+      class="max-w-[94%] sm:max-w-[85%] min-w-0 bg-white text-ink-900 border border-forest-900/10 rounded-2xl rounded-tl-sm p-4 sm:p-6 shadow-card space-y-4"
     >
-      <!-- Mode mock notice bila AI menggunakan fallback offline -->
+      <!-- Indikator aktif saat streaming nyata sedang berjalan -->
       <div
-        v-if="bubble.mock"
+        v-if="sedangStream"
+        data-testid="stream-status"
+        class="inline-flex items-center gap-2 rounded-lg bg-forest-50 border border-forest-900/15 px-3 py-1 text-[11px] font-bold text-forest-800"
+        role="status"
+      >
+        <span class="w-2 h-2 rounded-full bg-forest-600 animate-pulse"></span>
+        <span>Sedang menuliskan jawaban...</span>
+      </div>
+
+      <!-- Pemberitahuan bila aliran terputus di tengah -->
+      <div
+        v-else-if="bubble.terputus"
+        class="inline-flex items-center gap-2 rounded-lg bg-danger-soft border border-danger/25 px-3 py-1.5 text-xs font-bold text-danger"
+      >
+        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+        <span>Jawaban sempat terputus sebelum selesai</span>
+      </div>
+
+      <!-- Mode mock notice bila AI menggunakan fallback otomatis -->
+      <div
+        v-else-if="bubble.mock"
         class="inline-flex items-center gap-2 rounded-lg bg-dalil-50 border border-dalil-200 px-3 py-1.5 text-xs font-bold text-dalil-700"
       >
         <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-        <span>Mode tanggap cadangan lokal (simulasi edukasi)</span>
+        <span>Jawaban cadangan otomatis (layanan AI utama sedang sibuk)</span>
       </div>
 
       <!-- Teks Jawaban Naratif AI -->
-      <p class="text-sm text-ink-800 leading-relaxed whitespace-pre-line font-normal">
-        {{ bubble.teks }}
+      <p
+        v-if="bubble.teks || sedangStream"
+        data-testid="chat-bubble-teks"
+        class="text-sm text-ink-800 leading-relaxed whitespace-pre-line font-normal break-words"
+      >
+        <template v-for="(seg, i) in segmenTeks" :key="i">
+          <strong v-if="seg.tebal" class="font-bold text-ink-950">{{ seg.teks }}</strong>
+          <template v-else>{{ seg.teks }}</template>
+        </template>
+        <span
+          v-if="sedangStream"
+          data-testid="stream-cursor"
+          aria-hidden="true"
+          class="inline-block w-2 h-4 ml-0.5 align-middle bg-forest-700 animate-pulse rounded-[2px]"
+        ></span>
       </p>
 
       <!-- KARTU INTERAKTIF PERTANYAAN LANJUTAN (MELENGKAPI DATA KELUARGA & HARTA) -->
@@ -241,7 +281,7 @@ onUnmounted(() => clearTimeout(timerSalin))
         <div class="flex items-center justify-between">
           <p class="text-xs font-bold text-forest-900 flex items-center gap-1.5">
             <i class="fa-solid fa-hand-pointer text-forest-700"></i>
-            <span>Klik pilihan di bawah ini untuk melengkapi data dengan cepat:</span>
+            <span>Pilih data singkat di bawah ini supaya bisa langsung dihitung:</span>
           </p>
         </div>
 
@@ -565,14 +605,14 @@ onUnmounted(() => clearTimeout(timerSalin))
         </div>
       </div>
 
-      <!-- KARTU PERTANYAAN LANJUTAN Q&A (Bisa Diklik Seperti Gambar 1) -->
+      <!-- KARTU PERTANYAAN TERKAIT Q&A -->
       <div
         v-else-if="daftarPertanyaanKlik.length"
         class="pt-2 space-y-2.5"
       >
         <p class="text-xs font-bold text-forest-900 flex items-center gap-1.5">
           <i class="fa-regular fa-compass text-forest-700"></i>
-          <span>Pertanyaan Lanjutan (Klik untuk menanyakan):</span>
+          <span>Pertanyaan Terkait (Klik untuk langsung bertanya):</span>
         </p>
         <div class="grid sm:grid-cols-2 gap-2.5 text-left">
           <button
@@ -583,7 +623,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             @click="klikPertanyaanLanjutan(tanya)"
           >
             <p class="font-bold text-xs text-forest-900 group-hover:text-forest-700 flex items-center justify-between gap-2">
-              <span>Pertanyaan Lanjutan {{ idx + 1 }}</span>
+              <span>Topik {{ idx + 1 }}</span>
               <i class="fa-solid fa-arrow-right text-[10px] opacity-70 group-hover:opacity-100 transition-opacity"></i>
             </p>
             <p class="text-xs text-ink-700 mt-1 leading-relaxed">
@@ -599,26 +639,26 @@ onUnmounted(() => clearTimeout(timerSalin))
           <div class="rounded-xl border border-forest-900/15 overflow-hidden bg-canvas/50 p-4">
             <p class="text-xs font-bold uppercase tracking-wider text-forest-900 mb-3 flex items-center gap-2">
               <i class="fa-solid fa-calculator text-forest-700"></i>
-              {{ bubble.hasil.judul || 'Simulasi Perhitungan Faraid' }}
+              {{ bubble.hasil.judul || 'Rincian Pembagian Waris' }}
             </p>
 
             <div class="space-y-2">
               <div
                 v-for="b in bubble.hasil.bagian"
                 :key="b.nama"
-                class="flex items-center justify-between p-3 rounded-lg bg-white border border-forest-900/10 text-xs"
+                class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 p-3 rounded-lg bg-white border border-forest-900/10 text-xs"
               >
-                <div>
-                  <p class="font-bold text-ink-900">{{ b.nama }}</p>
-                  <p class="text-ink-500 font-mono text-[11px]">{{ b.porsi }}</p>
+                <div class="min-w-0">
+                  <p class="font-bold text-ink-900 break-words">{{ b.nama }}</p>
+                  <p class="text-ink-500 font-mono text-[11px] break-words">{{ b.porsi }}</p>
                 </div>
-                <p class="font-bold text-forest-900 font-mono text-sm whitespace-nowrap">
+                <p class="font-bold text-forest-900 font-mono tabular-nums text-sm break-words">
                   {{ b.nominal }}
                 </p>
               </div>
             </div>
 
-            <p v-if="bubble.hasil.catatan" class="mt-3 text-[11px] text-ink-500 italic">
+            <p v-if="bubble.hasil.catatan" class="mt-3 text-[11px] text-ink-500 italic leading-relaxed">
               {{ bubble.hasil.catatan }}
             </p>
           </div>
@@ -627,26 +667,29 @@ onUnmounted(() => clearTimeout(timerSalin))
 
       <!-- Sumber Hukum -->
       <div
-        v-if="bubble.sumber"
+        v-if="!sedangStream && bubble.sumber"
         class="text-xs text-ink-600 bg-forest-50/70 border border-forest-900/10 rounded-xl px-4 py-2.5 flex items-center gap-2.5"
       >
-        <i class="fa-solid fa-book-quran text-forest-700 text-sm"></i>
-        <span><strong>Dasar Hukum:</strong> {{ bubble.sumber }}</span>
+        <i class="fa-solid fa-book-quran text-forest-700 text-sm shrink-0"></i>
+        <span class="min-w-0 break-words"><strong>Dasar Hukum:</strong> {{ bubble.sumber }}</span>
       </div>
 
       <!-- Disclaimer Syariat -->
       <div
-        v-if="bubble.disclaimer"
+        v-if="!sedangStream && bubble.disclaimer"
         class="text-xs text-ink-700 bg-dalil-50/80 border border-dalil-200/80 rounded-xl px-4 py-3 leading-relaxed flex items-start gap-2.5"
       >
         <i class="fa-solid fa-circle-exclamation text-dalil-600 mt-0.5 shrink-0 text-sm"></i>
-        <div>
+        <div class="min-w-0 break-words">
           <strong class="font-bold text-ink-900">Perhatian:</strong> {{ bubble.disclaimer }}
         </div>
       </div>
 
       <!-- Action Footer: Laporkan & Salin -->
-      <div class="pt-2 border-t border-forest-900/10 flex items-center justify-end gap-2">
+      <div
+        v-if="!sedangStream && bubble.teks"
+        class="pt-2 border-t border-forest-900/10 flex items-center justify-end gap-2"
+      >
         <button
           v-if="bubble.hasil"
           type="button"

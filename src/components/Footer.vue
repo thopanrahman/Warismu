@@ -46,17 +46,17 @@ const tahun = new Date().getFullYear()
           <ul class="space-y-2 text-sm text-forest-200/90">
             <li>
               <RouterLink to="/kalkulator" class="hover:text-white transition-colors">
-                Kalkulator Faraid
+                Kalkulator Waris
               </RouterLink>
             </li>
             <li>
               <RouterLink to="/chat" class="hover:text-white transition-colors">
-                Konsultasi AI
+                Tanya AI
               </RouterLink>
             </li>
             <li>
               <RouterLink to="/panduan" class="hover:text-white transition-colors">
-                Pustaka Faraid
+                Panduan Waris
               </RouterLink>
             </li>
           </ul>

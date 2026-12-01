@@ -67,20 +67,51 @@ function apiLokalDev() {
     return modulCache.get(berkas)
   }
 
-  // Tiruan objek res gaya Express/Vercel: status(kode).json(data).
+  // Tiruan objek res gaya Express/Vercel yang juga mendukung SSE streaming (write/flushHeaders/end).
   function tiruanRes(res) {
     return {
-      statusCode: 200,
+      get statusCode() {
+        return res.statusCode
+      },
+      set statusCode(kode) {
+        res.statusCode = kode
+      },
+      get headersSent() {
+        return res.headersSent
+      },
+      get writableEnded() {
+        return res.writableEnded
+      },
       setHeader(kunci, nilai) {
         res.setHeader(kunci, nilai)
       },
+      flushHeaders() {
+        if (typeof res.flushHeaders === 'function') res.flushHeaders()
+      },
+      writeHead(kode, headers) {
+        res.writeHead(kode, headers)
+      },
+      write(potongan) {
+        if (res.writableEnded) return false
+        return res.write(potongan)
+      },
+      end(potongan) {
+        if (res.writableEnded) return
+        res.end(potongan)
+      },
+      on(event, listener) {
+        res.on(event, listener)
+      },
+      off(event, listener) {
+        if (typeof res.off === 'function') res.off(event, listener)
+        else res.removeListener(event, listener)
+      },
       status(kode) {
-        this.statusCode = kode
+        res.statusCode = kode
         return this
       },
       json(data) {
         if (res.writableEnded) return
-        res.statusCode = this.statusCode
         res.setHeader('Content-Type', 'application/json; charset=utf-8')
         res.end(JSON.stringify(data))
       },
@@ -123,6 +154,10 @@ function apiLokalDev() {
           } catch (galat) {
             console.error('[api-lokal]', path.basename(berkas), galat)
             if (res.writableEnded) return
+            if (res.headersSent) {
+              res.end()
+              return
+            }
             res.statusCode = 500
             res.setHeader('Content-Type', 'application/json; charset=utf-8')
             res.end(JSON.stringify({ error: 'Handler api lokal gagal: ' + (galat?.message || galat) }))

@@ -13,14 +13,18 @@ import {
   migrasiSesiTamu,
   panggilApi,
 } from '../lib/akun.js'
+import { bacaStreamChat } from '../lib/chatStream.js'
 
 const BATAS_WAKTU_CHAT_MS = 52_000 // Selaras di atas deadline backend 48s agar fallback backend selesai dulu
 const MAKS_PANJANG_PESAN_UI = 2_000
 let kendaliChatAktif = null
+let dibatalkanPengguna = false
 
 // ============ STATE ============
 const pesanBaru = ref('')
 const sedangMengetik = ref(false)
+const sedangStream = ref(false)
+const statusStream = ref('')
 const galatApi = ref('')
 const teksGagal = ref('')
 const konfirmasiHapus = ref(false)
@@ -29,6 +33,21 @@ const kataKunci = ref('')
 const areaPesan = ref(null)
 const inputRef = ref(null)
 let idCounter = Date.now()
+
+const contohPertanyaanAwal = [
+  {
+    judul: 'Hitung kasus keluarga',
+    teks: 'Ayah meninggal, meninggalkan 1 istri, 1 anak laki-laki, dan 1 anak perempuan. Harta bersih Rp 300 juta tanpa hutang.',
+  },
+  {
+    judul: 'Tanya hak anak angkat',
+    teks: 'Apakah anak angkat mendapat bagian warisan dalam hukum waris Islam?',
+  },
+  {
+    judul: 'Tanya aturan hutang & wasiat',
+    teks: 'Apa saja kewajiban yang harus diselesaikan sebelum harta warisan dibagi?',
+  },
+]
 
 // Status akun
 const pengguna = ref(ambilPengguna())
@@ -142,15 +161,16 @@ function simpanSesiAktif() {
 }
 
 async function simpanSesiSekarang() {
-  if (!sudahMasuk.value || !daftarPesan.length) return
-  const judul = judulSesiAktif.value || potongJudul(daftarPesan[0]?.teks || 'Konsultasi Waris')
+  const pesanValid = daftarPesan.filter((p) => !p.streaming && (String(p.teks || '').trim() || p.hasil))
+  if (!sudahMasuk.value || !pesanValid.length) return
+  const judul = judulSesiAktif.value || potongJudul(pesanValid[0]?.teks || 'Konsultasi Waris')
   try {
     const { ok, status, data } = await panggilApi('/api/riwayat', {
       method: 'POST',
       body: JSON.stringify({
         id: sesiAktifId.value,
         judul,
-        pesan: daftarPesan.map(ringkasPesan),
+        pesan: pesanValid.map(ringkasPesan),
       }),
     })
     if (status === 401) return sesiHabis()
@@ -159,15 +179,15 @@ async function simpanSesiSekarang() {
     if (!sesiAktifId.value) {
       sesiAktifId.value = data.id
       judulSesiAktif.value = judul
-      daftarRiwayat.unshift({ id: data.id, judul, waktu: Date.now(), jumlah: daftarPesan.length })
+      daftarRiwayat.unshift({ id: data.id, judul, waktu: Date.now(), jumlah: pesanValid.length })
     } else {
       const item = daftarRiwayat.find((r) => r.id === sesiAktifId.value)
       if (item) {
         item.waktu = Date.now()
-        item.jumlah = daftarPesan.length
+        item.jumlah = pesanValid.length
       }
     }
-    sesiTersimpan[sesiAktifId.value] = daftarPesan.map(ringkasPesan)
+    sesiTersimpan[sesiAktifId.value] = pesanValid.map(ringkasPesan)
     galatRiwayat.value = ''
   } catch {
     galatRiwayat.value = 'Riwayat belum tersimpan ke server.'
@@ -239,19 +259,53 @@ onBeforeRouteLeave((to) => {
 })
 
 function ringkasRiwayat() {
-  return daftarPesan.slice(-10).map((p) => ({
-    peran: p.peran === 'user' ? 'user' : 'bot',
-    teks: String(p.teks || '').slice(0, 1500),
-    hasil: Boolean(p.hasil),
-    selesai: Boolean(p.hasil || p.selesai),
-  }))
+  return daftarPesan
+    .filter((p) => !p.streaming && !p.terputus && String(p.teks || '').trim())
+    .slice(-10)
+    .map((p) => ({
+      peran: p.peran === 'user' ? 'user' : 'bot',
+      teks: String(p.teks || '').slice(0, 1500),
+      hasil: Boolean(p.hasil),
+      selesai: Boolean(p.hasil || p.selesai),
+    }))
 }
 
 function pesanMockServer(alasan) {
   if (alasan === 'mesin-hitung') {
-    return 'Data keluarga sudah tercatat, namun mesin hitung di server sedang dalam pemeliharaan. Coba beberapa saat lagi.'
+    return 'Data keluarga sudah tercatat, namun layanan perhitungan sementara sedang sibuk. Silakan coba lagi sebentar.'
   }
-  return 'Balasan ini dibuat dalam mode cadangan offline (simulasi edukasi).'
+  return 'Jawaban cadangan otomatis ditampilkan karena layanan AI utama sedang sibuk.'
+}
+
+function hentikanJawaban() {
+  if (!kendaliChatAktif) return
+  dibatalkanPengguna = true
+  kendaliChatAktif.abort()
+}
+
+function terapkanPayloadSelesai(bubbleBot, data, isi) {
+  const teksFinal =
+    typeof data?.balas === 'string' && data.balas.trim()
+      ? data.balas.trim()
+      : bubbleBot.teks || 'Maaf, saya belum mendapat jawaban. Silakan coba ulangi.'
+  const mock = data?.dipakaiMock === true
+
+  bubbleBot.teks = teksFinal
+  bubbleBot.tanya_lanjutan = Array.isArray(data?.tanya_lanjutan) ? data.tanya_lanjutan : []
+  bubbleBot.data_saat_ini = data?.data_saat_ini ?? null
+  bubbleBot.selesai = Boolean(data?.selesai)
+  bubbleBot.mode = data?.mode ?? null
+  bubbleBot.hasil = data?.hasil ?? bubbleBot.hasil ?? null
+  bubbleBot.sumber = data?.sumber ?? null
+  bubbleBot.disclaimer = data?.disclaimer ?? null
+  bubbleBot.mock = mock
+  bubbleBot.streaming = false
+  bubbleBot.terputus = false
+
+  if (mock) {
+    galatApi.value = pesanMockServer(data?.alasanMock)
+    teksGagal.value = isi
+  }
 }
 
 async function mintaJawaban(isi) {
@@ -259,7 +313,10 @@ async function mintaJawaban(isi) {
   galatApi.value = ''
   teksGagal.value = ''
   sedangMengetik.value = true
-  gulirBawah()
+  sedangStream.value = false
+  statusStream.value = 'Menghubungkan ke asisten AI...'
+  dibatalkanPengguna = false
+  gulirBawah(true)
 
   const kendali = new AbortController()
   kendaliChatAktif = kendali
@@ -269,6 +326,30 @@ async function mintaJawaban(isi) {
     kendali.abort()
   }, BATAS_WAKTU_CHAT_MS)
 
+  let bubbleStream = null
+  const pastikanBubbleBot = () => {
+    if (!bubbleStream) {
+      bubbleStream = reactive({
+        id: ++idCounter,
+        peran: 'bot',
+        dilapor: false,
+        teks: '',
+        tanya_lanjutan: [],
+        data_saat_ini: null,
+        selesai: false,
+        mode: null,
+        hasil: null,
+        sumber: null,
+        disclaimer: null,
+        mock: false,
+        streaming: true,
+        terputus: false,
+      })
+      daftarPesan.push(bubbleStream)
+    }
+    return bubbleStream
+  }
+
   try {
     const sudahAdaHasil = daftarPesan.some((p) => Boolean(p.hasil))
     const res = await fetch('/api/chat', {
@@ -276,18 +357,20 @@ async function mintaJawaban(isi) {
       credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
         ...headerAuth(),
       },
       body: JSON.stringify({
         pesan: isi,
         riwayat: ringkasRiwayat(),
         selesai: sudahAdaHasil,
+        stream: true,
       }),
       signal: kendali.signal,
     })
 
-    const data = await res.json().catch(() => ({}))
     if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
       if (res.status === 429) {
         const detik = Number(data.retryAfterSeconds)
         galatApi.value =
@@ -304,27 +387,92 @@ async function mintaJawaban(isi) {
       return
     }
 
-    const teks = data.balas || 'Maaf, saya tidak mendapat jawaban. Silakan ulangi.'
-    const mock = data.dipakaiMock === true
-    daftarPesan.push({
-      id: ++idCounter,
-      peran: 'bot',
-      dilapor: false,
-      teks,
-      tanya_lanjutan: Array.isArray(data.tanya_lanjutan) ? data.tanya_lanjutan : [],
-      data_saat_ini: data.data_saat_ini ?? null,
-      selesai: Boolean(data.selesai),
-      mode: data.mode ?? null,
-      hasil: data.hasil ?? null,
-      sumber: data.sumber,
-      disclaimer: data.disclaimer,
-      ...(mock ? { mock: true } : {}),
-    })
-    if (mock) {
-      galatApi.value = pesanMockServer(data.alasanMock)
-      teksGagal.value = isi
+    const tipeKonten = String(res.headers.get('content-type') || '').toLowerCase()
+    if (tipeKonten.includes('text/event-stream')) {
+      const hasilBaca = await bacaStreamChat(res, {
+        onStatus(info) {
+          if (info?.pesan) statusStream.value = info.pesan
+        },
+        onHasil(info) {
+          if (!info?.hasil) return
+          const target = pastikanBubbleBot()
+          target.hasil = info.hasil
+          sedangStream.value = true
+          gulirBawah()
+        },
+        onDelta(info) {
+          const potongan = typeof info?.teks === 'string' ? info.teks : ''
+          if (!potongan) return
+          const target = pastikanBubbleBot()
+          target.teks += potongan
+          sedangStream.value = true
+          statusStream.value = 'Menuliskan jawaban...'
+          gulirBawah()
+        },
+        onDone(data) {
+          const target = pastikanBubbleBot()
+          terapkanPayloadSelesai(target, data, isi)
+          gulirBawah()
+        },
+        onError(info) {
+          if (bubbleStream) {
+            bubbleStream.streaming = false
+            if (bubbleStream.teks || bubbleStream.hasil) {
+              bubbleStream.terputus = true
+              if (info?.hasil && !bubbleStream.hasil) bubbleStream.hasil = info.hasil
+            } else {
+              const idx = daftarPesan.indexOf(bubbleStream)
+              if (idx !== -1) daftarPesan.splice(idx, 1)
+            }
+          }
+          galatApi.value =
+            info?.error || 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.'
+          teksGagal.value = isi
+        },
+      })
+
+      if (!hasilBaca.selesai && !hasilBaca.error && !dibatalkanPengguna) {
+        if (bubbleStream) {
+          bubbleStream.streaming = false
+          if (bubbleStream.teks || bubbleStream.hasil) {
+            bubbleStream.terputus = true
+          } else {
+            const idx = daftarPesan.indexOf(bubbleStream)
+            if (idx !== -1) daftarPesan.splice(idx, 1)
+          }
+        }
+        galatApi.value = 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.'
+        teksGagal.value = isi
+      }
+      return
     }
+
+    // Fallback aman apabila backend mengembalikan JSON utuh (non-stream)
+    const data = await res.json().catch(() => ({}))
+    const target = pastikanBubbleBot()
+    terapkanPayloadSelesai(target, data, isi)
   } catch (err) {
+    if (dibatalkanPengguna) {
+      if (bubbleStream) {
+        bubbleStream.streaming = false
+        if (!bubbleStream.teks.trim() && !bubbleStream.hasil) {
+          const idx = daftarPesan.indexOf(bubbleStream)
+          if (idx !== -1) daftarPesan.splice(idx, 1)
+        }
+      }
+      return
+    }
+
+    if (bubbleStream) {
+      bubbleStream.streaming = false
+      if (bubbleStream.teks.trim() || bubbleStream.hasil) {
+        bubbleStream.terputus = true
+      } else {
+        const idx = daftarPesan.indexOf(bubbleStream)
+        if (idx !== -1) daftarPesan.splice(idx, 1)
+      }
+    }
+
     if (karenaTimeout || err?.name === 'AbortError') {
       galatApi.value = PESAN_TIMEOUT_CHAT
     } else {
@@ -334,7 +482,11 @@ async function mintaJawaban(isi) {
   } finally {
     clearTimeout(batas)
     if (kendaliChatAktif === kendali) kendaliChatAktif = null
+    if (bubbleStream) bubbleStream.streaming = false
+    dibatalkanPengguna = false
     sedangMengetik.value = false
+    sedangStream.value = false
+    statusStream.value = ''
     gulirBawah()
     simpanSesiAktif()
   }
@@ -357,7 +509,7 @@ async function kirimPesan(teksLangsung = '') {
   daftarPesan.push({ id: ++idCounter, peran: 'user', teks: isi })
   pesanBaru.value = ''
   autoResize()
-  gulirBawah()
+  gulirBawah(true)
   simpanSesiAktif()
   await mintaJawaban(isi)
 }
@@ -365,7 +517,9 @@ async function kirimPesan(teksLangsung = '') {
 function cobaUlang() {
   if (!teksGagal.value || sedangMengetik.value) return
   const terakhir = daftarPesan[daftarPesan.length - 1]
-  if (terakhir?.peran === 'bot' && terakhir.mock) daftarPesan.pop()
+  if (terakhir?.peran === 'bot' && (terakhir.mock || terakhir.terputus || !terakhir.teks)) {
+    daftarPesan.pop()
+  }
   mintaJawaban(teksGagal.value)
 }
 
@@ -390,9 +544,14 @@ async function laporkan(id) {
   simpanSesiAktif()
 }
 
-function gulirBawah() {
+function gulirBawah(paksa = false) {
   nextTick(() => {
-    if (areaPesan.value) areaPesan.value.scrollTop = areaPesan.value.scrollHeight
+    const el = areaPesan.value
+    if (!el) return
+    const dekatBawah = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+    if (paksa || dekatBawah) {
+      el.scrollTop = el.scrollHeight
+    }
   })
 }
 
@@ -449,6 +608,7 @@ function tutupDrawerKecil() {
 }
 
 function sesiBaru(tutupSesi = true) {
+  if (kendaliChatAktif) hentikanJawaban()
   if (tutupSesi) akhiriSesi()
   daftarPesan.splice(0)
   sesiAktifId.value = null
@@ -460,6 +620,7 @@ function sesiBaru(tutupSesi = true) {
 }
 
 function pilihRiwayat(r) {
+  if (kendaliChatAktif) hentikanJawaban()
   akhiriSesi()
   sesiAktifId.value = r.id
   judulSesiAktif.value = r.judul
@@ -477,7 +638,7 @@ function pilihRiwayat(r) {
       teks: `Sesi "${r.judul}" tersimpan di akunmu.`,
     })
   }
-  gulirBawah()
+  gulirBawah(true)
 }
 
 async function hapusSemua() {
@@ -544,14 +705,14 @@ async function hapusSemua() {
           </h1>
           <p
             v-if="sedangMengetik"
-            class="text-xs font-semibold flex items-center gap-1.5 text-forest-700"
+            class="text-xs font-semibold flex items-center gap-1.5 text-forest-700 truncate"
             role="status"
           >
-            <span class="w-2 h-2 rounded-full bg-forest-600 animate-pulse"></span>
-            WarisMu sedang menyiapkan jawaban…
+            <span class="w-2 h-2 rounded-full bg-forest-600 animate-pulse shrink-0"></span>
+            <span class="truncate">{{ statusStream || 'Sedang menyiapkan jawaban...' }}</span>
           </p>
-          <p v-else class="text-[11px] text-ink-500 font-medium">
-            Percakapan Berdasar Syariat Faraid
+          <p v-else class="text-[11px] text-ink-500 font-medium truncate">
+            Tanya hukum waris atau ceritakan kasus keluarga
           </p>
         </div>
 
@@ -562,7 +723,7 @@ async function hapusSemua() {
             class="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-forest-900/15 text-forest-900 text-xs font-bold hover:bg-forest-50 transition-colors"
           >
             <i class="fa-solid fa-calculator text-xs"></i>
-            <span>Form Kalkulator</span>
+            <span>Kalkulator Waris</span>
           </RouterLink>
 
           <button
@@ -640,10 +801,10 @@ async function hapusSemua() {
         <div class="my-auto flex flex-col items-center max-w-2xl mx-auto w-full text-center">
           <BrandLogo class="w-14 h-14 mb-4 shrink-0" />
           <h2 class="font-display font-bold text-2xl sm:text-3xl text-forest-950 leading-tight">
-            Assalamualaikum. Ada yang bisa WarisMu bantu seputar pembagian waris?
+            Assalamualaikum. Ada pertanyaan seputar pembagian waris?
           </h2>
           <p class="text-sm text-ink-600 mt-2 max-w-lg leading-relaxed">
-            Ceritakan kondisi keluarga Anda secara bebas dalam bahasa sehari-hari, atau tanyakan hal seputar hukum waris Islam.
+            Ceritakan kondisi keluarga Anda dengan bahasa sehari-hari, atau tanyakan aturan waris Islam. Jawaban akan muncul secara bertahap.
           </p>
 
           <!-- Central Input Area -->
@@ -656,7 +817,7 @@ async function hapusSemua() {
                 v-model="pesanBaru"
                 rows="1"
                 maxlength="2000"
-                placeholder="Ceritakan kondisi keluarga atau tanyakan hukum waris…"
+                placeholder="Contoh: Ayah wafat meninggalkan 1 istri, 2 anak, harta Rp 200 juta..."
                 class="flex-1 min-w-0 bg-transparent resize-none outline-none text-sm py-2.5 max-h-32 text-ink-900 placeholder:text-ink-400"
                 @input="autoResize"
                 @keydown.enter.exact.prevent="kirimPesan()"
@@ -676,8 +837,28 @@ async function hapusSemua() {
                 <i class="fa-solid fa-arrow-up text-sm"></i>
               </button>
             </div>
-            <p class="text-[11px] text-ink-500 mt-2.5 leading-relaxed">
-              Hasil simulasi bersifat edukatif berdasarkan hukum faraid &amp; KHI, bukan fatwa atau putusan hukum resmi. Konsultasikan ke ahli faraid atau Pengadilan Agama.
+
+            <!-- Contoh pertanyaan cepat agar pengguna baru langsung tahu harus mulai dari mana -->
+            <div class="grid sm:grid-cols-3 gap-2.5 mt-4 text-left">
+              <button
+                v-for="(item, idx) in contohPertanyaanAwal"
+                :key="idx"
+                type="button"
+                class="p-3 rounded-xl bg-white border border-forest-900/12 hover:border-forest-900/30 hover:bg-forest-50/70 transition-all text-left group"
+                @click="kirimPesan(item.teks)"
+              >
+                <p class="text-[11px] font-bold text-forest-800 flex items-center justify-between gap-1">
+                  <span>{{ item.judul }}</span>
+                  <i class="fa-solid fa-arrow-right text-[10px] opacity-60 group-hover:opacity-100"></i>
+                </p>
+                <p class="text-xs text-ink-600 mt-1 leading-relaxed line-clamp-2">
+                  {{ item.teks }}
+                </p>
+              </button>
+            </div>
+
+            <p class="text-[11px] text-ink-500 mt-3 leading-relaxed">
+              Hasil ini adalah simulasi untuk belajar berdasarkan aturan waris Islam dan KHI, bukan fatwa atau putusan resmi Pengadilan Agama.
             </p>
           </div>
         </div>
@@ -695,14 +876,16 @@ async function hapusSemua() {
             @kirim-lanjut="kirimPesan"
           />
 
-          <!-- Typing indicator -->
-          <div v-if="sedangMengetik" class="flex justify-start gap-3" role="status">
+          <!-- Indikator tunggu sebelum potongan jawaban pertama tiba -->
+          <div v-if="sedangMengetik && !sedangStream" class="flex justify-start gap-3" role="status">
             <BrandLogo class="w-8 h-8 shrink-0 mt-1" />
             <div class="bg-white border border-forest-900/10 rounded-2xl rounded-tl-sm px-5 py-3.5 shadow-card flex items-center gap-2">
               <span class="w-2 h-2 rounded-full bg-forest-700 animate-bounce" style="animation-delay: 0ms"></span>
               <span class="w-2 h-2 rounded-full bg-forest-700 animate-bounce" style="animation-delay: 150ms"></span>
               <span class="w-2 h-2 rounded-full bg-forest-700 animate-bounce" style="animation-delay: 300ms"></span>
-              <span class="text-xs text-ink-500 font-medium ml-1">WarisMu sedang menelaah…</span>
+              <span class="text-xs text-ink-600 font-medium ml-1">
+                {{ statusStream || 'Sedang menyiapkan jawaban...' }}
+              </span>
             </div>
           </div>
         </div>
@@ -717,12 +900,26 @@ async function hapusSemua() {
               v-model="pesanBaru"
               rows="1"
               maxlength="2000"
-              placeholder="Ketik tanggapan atau pertanyaan lanjutan…"
+              placeholder="Ketik tanggapan atau pertanyaan lanjutan..."
               class="flex-1 min-w-0 bg-transparent resize-none outline-none text-sm py-2 max-h-32 text-ink-900 placeholder:text-ink-400"
               @input="autoResize"
               @keydown.enter.exact.prevent="kirimPesan()"
             ></textarea>
+
             <button
+              v-if="sedangMengetik"
+              type="button"
+              data-testid="tombol-hentikan-chat"
+              aria-label="Hentikan jawaban AI"
+              class="h-10 px-3.5 shrink-0 rounded-xl inline-flex items-center gap-1.5 bg-danger-soft text-danger border border-danger/25 text-xs font-bold hover:bg-danger hover:text-white active:scale-95 transition-all"
+              @click="hentikanJawaban"
+            >
+              <i class="fa-solid fa-stop text-[10px]"></i>
+              <span>Hentikan</span>
+            </button>
+
+            <button
+              v-else
               type="button"
               aria-label="Kirim pesan"
               :disabled="kirimNonaktif"
@@ -738,7 +935,7 @@ async function hapusSemua() {
             </button>
           </div>
           <p class="text-[11px] text-ink-500 mt-2 text-center leading-relaxed">
-            Hasil simulasi bersifat edukatif berdasarkan hukum faraid &amp; KHI, bukan fatwa atau putusan hukum resmi. Konsultasikan ke ahli faraid atau Pengadilan Agama.
+            Hasil ini adalah simulasi untuk belajar berdasarkan aturan waris Islam dan KHI, bukan fatwa atau putusan resmi Pengadilan Agama.
           </p>
         </div>
       </template>

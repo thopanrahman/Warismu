@@ -18,7 +18,9 @@ import {
   DISCLAIMER_DEFAULT,
   ekstrakData,
   jawabQnA,
+  jawabQnAStream,
   jelaskanHasil,
+  jelaskanHasilStream,
   mockQnAResponse,
   mockResponse,
   sanitasiTeksLogLlm,
@@ -393,11 +395,28 @@ function narasiFallback(hasil, data, tirkah, catatanTirkah = []) {
   ].join('\n')
 }
 
+function mulaiResponsSse(res) {
+  res.statusCode = 200
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-cache, no-transform')
+  res.setHeader('Connection', 'keep-alive')
+  res.setHeader('X-Accel-Buffering', 'no')
+  if (typeof res.flushHeaders === 'function') res.flushHeaders()
+}
+
+function kirimEventSse(res, namaEvent, payload) {
+  if (res.writableEnded) return false
+  res.write(`event: ${namaEvent}\ndata: ${JSON.stringify(payload)}\n\n`)
+  return true
+}
+
 export function buatHandlerChat(deps = {}) {
   const hitungFaraidFn = deps.hitungFaraid || hitungFaraid
   const ekstrakDataFn = deps.ekstrakData || ekstrakData
   const jawabQnAFn = deps.jawabQnA || jawabQnA
+  const jawabQnAStreamFn = deps.jawabQnAStream || jawabQnAStream
   const jelaskanHasilFn = deps.jelaskanHasil || jelaskanHasil
+  const jelaskanHasilStreamFn = deps.jelaskanHasilStream || jelaskanHasilStream
   const queryFn = deps.queryFn || tanya
   const rateLimitFn = deps.cekRateLimit || cekRateLimit
   const ambilPenggunaOpsional = deps.penggunaDariPermintaan || penggunaDariPermintaan
@@ -504,7 +523,39 @@ export function buatHandlerChat(deps = {}) {
     const tenggat = Date.now() + batasTotalMs
     const sisaWaktu = () => Math.max(0, tenggat - Date.now())
 
+    // Aktifkan SSE streaming nyata hanya bila klien meminta stream dan runtime menyediakan res.write/res.end.
+    const acceptHeader = String(req.headers?.accept || req.headers?.Accept || '').toLowerCase()
+    const mintaStream =
+      (bodyMentah?.stream === true || acceptHeader.includes('text/event-stream')) &&
+      typeof res.write === 'function' &&
+      typeof res.end === 'function'
+
+    const kendaliKlien = new AbortController()
+    const padaPutus = () => {
+      if (!res.writableEnded) kendaliKlien.abort()
+    }
+    if (mintaStream && typeof res.on === 'function') {
+      res.on('close', padaPutus)
+    }
+
+    let sseAktif = false
+    const selesaiKirim = (payload, streamed = false) => {
+      if (sseAktif) {
+        if (!kendaliKlien.signal.aborted && !res.writableEnded) {
+          kirimEventSse(res, 'done', { ...payload, streamed })
+        }
+        if (!res.writableEnded) res.end()
+        return
+      }
+      return res.status(200).json(payload)
+    }
+
     try {
+      if (mintaStream) {
+        mulaiResponsSse(res)
+        sseAktif = true
+      }
+
       // 0. Deteksi Intent Q&A Fikih (UC-11):
       // Jika pesan terdeteksi sebagai pertanyaan edukasi ATAU sesi sudah selesai,
       // panggil prompt Q&A khusus tanpa memaksa user memasukkan data waris baru.
@@ -523,7 +574,63 @@ export function buatHandlerChat(deps = {}) {
       )
 
       if (isEdukasi || isSelesai) {
-        console.log(`[Chat] Menjalankan alur Q&A fikih (isEdukasi: ${isEdukasi}, isSelesai: ${isSelesai})`)
+        console.log(
+          `[Chat] Menjalankan alur Q&A fikih (isEdukasi: ${isEdukasi}, isSelesai: ${isSelesai}, stream: ${sseAktif})`,
+        )
+
+        if (sseAktif) {
+          kirimEventSse(res, 'status', {
+            tahap: 'menjawab',
+            pesan: 'Menyusun penjelasan hukum waris...',
+          })
+
+          let terkirimDelta = 0
+          const qna = await jawabQnAStreamFn(teksPesan, riwayatAman, {
+            paguTotalMs: sisaWaktu(),
+            signal: kendaliKlien.signal,
+            onDelta(potongan) {
+              if (!potongan || kendaliKlien.signal.aborted) return
+              terkirimDelta += 1
+              kirimEventSse(res, 'delta', { teks: potongan })
+            },
+          })
+
+          if (kendaliKlien.signal.aborted || qna?.aborted) {
+            if (!res.writableEnded) res.end()
+            return
+          }
+
+          if (!qna.ok) {
+            console.error('[Chat] Q&A Stream LLM gagal:', qna.code, sanitasiTeksLogLlm(qna.error))
+            if (qna.partial || terkirimDelta > 0) {
+              kirimEventSse(res, 'error', {
+                code: qna.code || 'STREAM_INTERRUPTED',
+                error: 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.',
+                partial: true,
+              })
+              if (!res.writableEnded) res.end()
+              return
+            }
+            return selesaiKirim(mockQnAResponse(teksPesan, qna.code || 'LLM_UNAVAILABLE'), false)
+          }
+
+          const dataQna = qna.data || {}
+          return selesaiKirim(
+            {
+              balas: dataQna.balas || 'Berikut penjelasan terkait pertanyaan Anda.',
+              tanya_lanjutan: daftarTeks(dataQna.tanya_lanjutan, 3),
+              hasil: null,
+              sumber: dataQna.sumber || SUMBER_DEFAULT,
+              disclaimer: dataQna.disclaimer || DISCLAIMER_DEFAULT,
+              selesai: isSelesai,
+              dipakaiMock: false,
+              mode: 'qna',
+              penyedia: qna.provider,
+            },
+            terkirimDelta > 0,
+          )
+        }
+
         const qna = await jawabQnAFn(teksPesan, riwayatAman, { paguTotalMs: sisaWaktu() })
         if (!qna.ok) {
           console.error('[Chat] Q&A LLM gagal:', qna.code, sanitasiTeksLogLlm(qna.error))
@@ -545,12 +652,24 @@ export function buatHandlerChat(deps = {}) {
       }
 
       // 1. Ekstraksi fakta oleh LLM (maks 25s dari pagu 48s). Tidak ada perhitungan faraid di sini.
+      if (sseAktif) {
+        kirimEventSse(res, 'status', {
+          tahap: 'ekstraksi',
+          pesan: 'Memahami data keluarga dan harta...',
+        })
+      }
+
       const ekstraksi = await ekstrakDataFn(teksPesan, riwayatAman, {
         paguTotalMs: Math.min(BATAS_EKSTRAKSI_MS, sisaWaktu()),
+        signal: sseAktif ? kendaliKlien.signal : undefined,
       })
+      if (sseAktif && (kendaliKlien.signal.aborted || ekstraksi?.aborted)) {
+        if (!res.writableEnded) res.end()
+        return
+      }
       if (!ekstraksi.ok) {
         console.error('[Chat] Ekstraksi LLM gagal:', ekstraksi.code, sanitasiTeksLogLlm(ekstraksi.error))
-        return res.status(200).json(mockResponse(teksPesan, ekstraksi.code || 'LLM_UNAVAILABLE'))
+        return selesaiKirim(mockResponse(teksPesan, ekstraksi.code || 'LLM_UNAVAILABLE'), false)
       }
 
       const data = normalisasiEkstraksi(ekstraksi.data)
@@ -558,22 +677,23 @@ export function buatHandlerChat(deps = {}) {
       console.log(`[Chat] ekstraksi via ${ekstraksi.provider} (${ekstraksi.model})`)
 
       if (!data.data_cukup) {
-        return res.status(200).json(responsBelumCukup(data))
+        return selesaiKirim(responsBelumCukup(data), false)
       }
 
       if (!adaAhliWaris(data.ahli_waris)) {
-        return res.status(200).json(
+        return selesaiKirim(
           responsBelumCukup({
             ...data,
             tanya_lanjutan: ['Siapa saja ahli waris yang masih hidup?'],
           }),
+          false,
         )
       }
 
       const tirkah = hitungTirkah(data)
       if (tirkah.total <= 0) {
         const hartaDiketahui = angka(data.harta_total) > 0
-        return res.status(200).json(
+        return selesaiKirim(
           responsBelumCukup({
             ...data,
             balas: hartaDiketahui
@@ -583,10 +703,18 @@ export function buatHandlerChat(deps = {}) {
               ? ['Apakah nilai harta, hutang, dan wasiat sudah benar?']
               : ['Berapa total harta bersih setelah hutang & wasiat?'],
           }),
+          false,
         )
       }
 
       // 2. Kalkulasi deterministik oleh mesin Faraid terpadu (lib/faraidhLokal.js).
+      if (sseAktif) {
+        kirimEventSse(res, 'status', {
+          tahap: 'menghitung',
+          pesan: 'Menghitung pembagian waris sesuai aturan faraid...',
+        })
+      }
+
       const hitung = await hitungFaraidFn({
         ahli_waris: data.ahli_waris,
         total_harta: tirkah.total,
@@ -594,16 +722,43 @@ export function buatHandlerChat(deps = {}) {
 
       if (!hitung.ok) {
         console.error('[Chat] Mesin hitung Faraid gagal:', hitung.code, sanitasiTeksLogLlm(hitung.error))
-        return res.status(200).json(responsMockFaraid(hitung.code || 'FARAID_ERROR'))
+        return selesaiKirim(responsMockFaraid(hitung.code || 'FARAID_ERROR'), false)
       }
 
       const hasil = petakanHasil(hitung.data, data, tirkah.total, tirkah.catatan)
 
+      // Kirim hasil hitung deterministik lebih dulu saat SSE aktif agar rincian angka tampil langsung.
+      if (sseAktif) {
+        kirimEventSse(res, 'hasil', { hasil })
+      }
+
       // 3. LLM hanya menyusun narasi dalil dari hasil hitung jika sisa waktu >= 3s. Angka tidak diubah.
       const sisaPenjelasan = sisaWaktu()
       let penjelasan
+      let terkirimDelta = 0
+
       if (sisaPenjelasan < SISA_MIN_PENJELASAN_MS) {
         penjelasan = { ok: false, code: 'DEADLINE_EXCEEDED', error: 'Sisa deadline tidak mencukupi untuk narasi LLM' }
+      } else if (sseAktif) {
+        kirimEventSse(res, 'status', {
+          tahap: 'menjelaskan',
+          pesan: 'Menuliskan penjelasan dan dasar hukum...',
+        })
+        penjelasan = await jelaskanHasilStreamFn({
+          pesan: teksPesan,
+          riwayat: riwayatAman,
+          data,
+          hasilHitung: hitung.data,
+          tirkah: tirkah.total,
+          catatanTirkah: tirkah.catatan,
+          paguTotalMs: Math.min(BATAS_PENJELASAN_MS, sisaPenjelasan),
+          signal: kendaliKlien.signal,
+          onDelta(potongan) {
+            if (!potongan || kendaliKlien.signal.aborted) return
+            terkirimDelta += 1
+            kirimEventSse(res, 'delta', { teks: potongan })
+          },
+        })
       } else {
         penjelasan = await jelaskanHasilFn({
           pesan: teksPesan,
@@ -616,8 +771,24 @@ export function buatHandlerChat(deps = {}) {
         })
       }
 
+      if (sseAktif && (kendaliKlien.signal.aborted || penjelasan?.aborted)) {
+        if (!res.writableEnded) res.end()
+        return
+      }
+
       if (!penjelasan.ok) {
         console.error('[Chat] Penjelasan LLM gagal:', penjelasan.code, sanitasiTeksLogLlm(penjelasan.error))
+        if (sseAktif && (penjelasan.partial || terkirimDelta > 0)) {
+          kirimEventSse(res, 'error', {
+            code: penjelasan.code || 'STREAM_INTERRUPTED',
+            error:
+              'Penjelasan terputus sebelum selesai, namun angka pembagian sudah dihitung. Silakan coba kirim ulang bila perlu penjelasan lengkap.',
+            partial: true,
+            hasil,
+          })
+          if (!res.writableEnded) res.end()
+          return
+        }
       }
 
       const narasi =
@@ -639,27 +810,46 @@ export function buatHandlerChat(deps = {}) {
       const catatanDiagnostikPenjelasan =
         !penjelasan.ok && !apakahModeProduksiLlm() ? sanitasiTeksLogLlm(penjelasan.code || 'LLM_UNAVAILABLE') : ''
 
-      return res.status(200).json({
-        balas: narasi,
-        tanya_lanjutan: penjelasan.ok ? daftarTeks(penjelasan.data.tanya_lanjutan, 3) : [],
-        hasil,
-        sumber,
-        disclaimer: DISCLAIMER_DEFAULT,
-        selesai: true,
-        dipakaiMock: false,
-        mode: 'hybrid',
-        penyedia: penjelasan.ok ? penjelasan.provider : null,
-        ...(penjelasan.ok
-          ? {}
-          : {
-              penjelasanMock: true,
-              ...(catatanDiagnostikPenjelasan ? { catatanServer: catatanDiagnostikPenjelasan } : {}),
-            }),
-      })
+      return selesaiKirim(
+        {
+          balas: narasi,
+          tanya_lanjutan: penjelasan.ok ? daftarTeks(penjelasan.data.tanya_lanjutan, 3) : [],
+          hasil,
+          sumber,
+          disclaimer: DISCLAIMER_DEFAULT,
+          selesai: true,
+          dipakaiMock: false,
+          mode: 'hybrid',
+          penyedia: penjelasan.ok ? penjelasan.provider : null,
+          ...(penjelasan.ok
+            ? {}
+            : {
+                penjelasanMock: true,
+                ...(catatanDiagnostikPenjelasan ? { catatanServer: catatanDiagnostikPenjelasan } : {}),
+              }),
+        },
+        sseAktif && terkirimDelta > 0,
+      )
     } catch (galat) {
       // Catat error tersanitasi di server tanpa mengekspos galat internal ke klien produksi (F6-M02).
       console.error('[Chat] Error tak terduga:', sanitasiTeksLogLlm(galat?.message || galat?.name || 'Error'))
+      if (sseAktif) {
+        if (!res.writableEnded) {
+          kirimEventSse(res, 'error', {
+            code: 'INTERNAL',
+            error: 'Terjadi gangguan sementara pada layanan. Silakan coba lagi.',
+          })
+          res.end()
+        }
+        return
+      }
       return res.status(200).json(mockResponse(teksPesan, 'INTERNAL'))
+    } finally {
+      if (mintaStream) {
+        if (typeof res.off === 'function') res.off('close', padaPutus)
+        else if (typeof res.removeListener === 'function') res.removeListener('close', padaPutus)
+        if (sseAktif && !res.writableEnded) res.end()
+      }
     }
   }
 }

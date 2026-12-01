@@ -50,7 +50,7 @@ onUnmounted(() => window.removeEventListener('keydown', saatEscape))
 
         <div class="mt-4 space-y-4 text-sm text-ink-700 leading-relaxed">
           <p>
-            <strong class="text-ink-900">Faraid</strong> adalah disiplin ilmu syariat yang mengatur kaidah pemindahan harta peninggalan orang yang telah wafat kepada para ahli warisnya yang berhak, bersumber dari
+            <strong class="text-ink-900">Ilmu Faraid</strong> adalah aturan dalam Islam yang menjelaskan cara membagi harta peninggalan orang yang telah wafat kepada ahli waris yang berhak, berdasarkan
             <strong class="text-ink-900">Al-Qur’an Surat An-Nisa ayat 11, 12, dan 176</strong>.
           </p>
 
@@ -58,9 +58,9 @@ onUnmounted(() => window.removeEventListener('keydown', saatEscape))
             <div class="flex items-start gap-3 p-3.5 rounded-xl bg-forest-50/70 border border-forest-900/10">
               <span class="w-6 h-6 rounded-full bg-forest-900 text-white text-xs font-bold grid place-items-center shrink-0 mt-0.5">1</span>
               <div>
-                <p class="font-bold text-ink-900 text-xs">Pasti Berdasarkan Nash (Ashabul Furudh)</p>
+                <p class="font-bold text-ink-900 text-xs">Bagian Tetap dari Al-Qur’an (Ashabul Furudh)</p>
                 <p class="text-xs text-ink-600 mt-0.5">
-                  Bagian pasti (seperti 1/2, 1/4, 1/8, 2/3, 1/3, 1/6) ditentukan langsung oleh firman Allah, bukan hasil perundingan spekulatif.
+                  Porsi tertentu (seperti 1/2, 1/4, 1/8, 2/3, 1/3, dan 1/6) sudah ditetapkan langsung dalam Al-Qur’an, bukan perkiraan.
                 </p>
               </div>
             </div>
@@ -70,7 +70,7 @@ onUnmounted(() => window.removeEventListener('keydown', saatEscape))
               <div>
                 <p class="font-bold text-ink-900 text-xs">Kewajiban Sebelum Pembagian</p>
                 <p class="text-xs text-ink-600 mt-0.5">
-                  Sebelum warisan dibagi, biaya pemakaman dan hutang pewaris wajib dilunasi. Wasiat dijalankan setelahnya dengan batas maksimal sepertiga harta bersih.
+                  Sebelum warisan dibagi, biaya pemakaman dan hutang pewaris wajib dilunasi lebih dulu. Wasiat dijalankan setelahnya dengan batas maksimal 1/3 dari harta tersisa.
                 </p>
               </div>
             </div>
@@ -78,9 +78,9 @@ onUnmounted(() => window.removeEventListener('keydown', saatEscape))
             <div class="flex items-start gap-3 p-3.5 rounded-xl bg-forest-50/70 border border-forest-900/10">
               <span class="w-6 h-6 rounded-full bg-forest-900 text-white text-xs font-bold grid place-items-center shrink-0 mt-0.5">3</span>
               <div>
-                <p class="font-bold text-ink-900 text-xs">Diakui Hukum Indonesia</p>
+                <p class="font-bold text-ink-900 text-xs">Diakui di Hukum Indonesia</p>
                 <p class="text-xs text-ink-600 mt-0.5">
-                  Kaidah faraid diakomodasi resmi dalam Kompilasi Hukum Islam (KHI) Buku II dan menjadi yurisdiksi Pengadilan Agama di Indonesia.
+                  Aturan faraid tercatat resmi dalam Kompilasi Hukum Islam (KHI) Buku II dan dipakai sebagai rujukan di Pengadilan Agama di Indonesia.
                 </p>
               </div>
             </div>
