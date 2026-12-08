@@ -1,7 +1,7 @@
 <script setup>
 import { computed, watchEffect } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { daftarPanduan, penulisPanduan } from '../data/panduan.js'
+import { daftarPanduan } from '../data/panduan.js'
 
 const route = useRoute()
 const item = computed(() => daftarPanduan.find((artikel) => artikel.id === Number(route.params.id)))
@@ -35,38 +35,22 @@ watchEffect(() => {
         </RouterLink>
       </div>
 
-      <!-- Judul & Metadata Header -->
-      <div class="mb-8">
+      <!-- Judul Artikel -->
+      <div class="mb-6 sm:mb-8">
         <span class="inline-block px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-forest-100 text-forest-900 mb-3 border border-forest-900/10">
           {{ item.kategori }}
         </span>
-        <h1 class="font-display text-3xl sm:text-5xl font-bold text-forest-950 tracking-tight leading-[1.15] mb-4">
+        <h1 class="font-display text-3xl sm:text-5xl font-bold text-forest-950 tracking-tight leading-[1.15]">
           {{ item.judul }}
         </h1>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-500 font-medium pb-6 border-b border-forest-900/10">
-          <span class="inline-flex items-center gap-1.5 text-ink-700">
-            <i class="fa-solid fa-user-pen text-forest-700"></i>
-            {{ item.penulis }}
-          </span>
-          <span>•</span>
-          <span class="inline-flex items-center gap-1.5">
-            <i class="fa-regular fa-calendar text-forest-700"></i>
-            {{ item.tanggal }}
-          </span>
-          <span>•</span>
-          <span class="inline-flex items-center gap-1.5">
-            <i class="fa-regular fa-clock text-forest-700"></i>
-            {{ item.estimasi }}
-          </span>
-        </div>
       </div>
 
       <!-- Gambar Cover Artikel -->
-      <div class="mb-10 rounded-3xl overflow-hidden aspect-[16/9] border border-forest-900/10 shadow-card bg-forest-100">
+      <div class="mb-10 rounded-3xl overflow-hidden aspect-[16/9] max-h-[380px] border border-forest-900/10 shadow-card bg-forest-100">
         <img
           :src="item.gambarCover"
           :alt="item.judul"
-          class="w-full h-full object-cover"
+          class="w-full h-full object-cover object-center"
         />
       </div>
 
@@ -85,10 +69,11 @@ watchEffect(() => {
         <!-- Kotak Dalil Arab & Terjemahan -->
         <div
           v-if="item.arab"
-          class="my-8 p-6 sm:p-8 rounded-2xl bg-dalil-50/80 border border-dalil-200/80 shadow-subtle"
+          data-testid="panduan-dalil-card"
+          class="my-8 p-6 sm:p-8 rounded-2xl bg-[#f1f7f4] border border-forest-900/12 shadow-subtle"
         >
-          <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-dalil-700 mb-4">
-            <i class="fa-solid fa-book-quran text-dalil-600"></i>
+          <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-forest-800 mb-4">
+            <i class="fa-solid fa-book-quran text-forest-700" aria-hidden="true"></i>
             <span>Dalil Landasan Syariat</span>
           </div>
 
@@ -96,7 +81,7 @@ watchEffect(() => {
             {{ item.arab.teks }}
           </p>
 
-          <p class="text-xs sm:text-sm text-ink-700 italic border-t border-dalil-200/60 pt-3">
+          <p class="text-xs sm:text-sm text-ink-700 italic border-t border-forest-900/10 pt-3">
             {{ item.arab.terjemahan }}
           </p>
         </div>
@@ -120,27 +105,6 @@ watchEffect(() => {
           <p><strong>Sumber Rujukan Kitab:</strong> {{ item.sumber }}</p>
         </div>
       </article>
-
-      <!-- Profil Penulis / Author Bio -->
-      <div class="mt-14 p-6 sm:p-8 rounded-3xl bg-forest-50/70 border border-forest-900/10 flex flex-col sm:flex-row items-start sm:items-center gap-6">
-        <div class="w-16 h-16 rounded-2xl bg-forest-900 text-white text-2xl font-bold grid place-items-center shrink-0">
-          <i class="fa-solid fa-graduation-cap"></i>
-        </div>
-        <div class="flex-1 min-w-0">
-          <span class="text-[11px] font-bold uppercase tracking-wider text-forest-800">
-            Penulis Materi
-          </span>
-          <h4 class="font-display font-bold text-xl text-forest-950 mt-0.5">
-            {{ penulisPanduan.nama }}
-          </h4>
-          <p class="text-xs text-forest-700 font-semibold mb-2">
-            {{ penulisPanduan.jabatan }}
-          </p>
-          <p class="text-xs text-ink-600 leading-relaxed">
-            {{ penulisPanduan.deskripsi }}
-          </p>
-        </div>
-      </div>
 
       <!-- Action Footer: Kembali & Uji di Kalkulator -->
       <div class="mt-10 pt-6 border-t border-forest-900/10 flex flex-wrap items-center justify-between gap-4">

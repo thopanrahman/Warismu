@@ -384,9 +384,9 @@ test('UXS-05: bacaStreamChat mengurai SSE terpecah lintas chunk & pecahSegmenTek
 })
 
 // ============================================================================
-// UXS-06: Regresi struktur UI (HasilPerhitungan, Kalkulator Kosong, Landing Guide)
+// UXS-06: Regresi struktur UI (HasilPerhitungan, Kalkulator Kosong Realtime, Beranda & Panduan)
 // ============================================================================
-test('UXS-06: Struktur HasilPerhitungan bebas tabrakan, Kalkulator awal kosong, dan Landing Page memandu fitur utama', () => {
+test('UXS-06: Struktur HasilPerhitungan bebas tabrakan, Kalkulator awal kosong realtime tanpa contoh, Beranda & Panduan sesuai', () => {
   const hasilSrc = fs.readFileSync(path.join(AKAR, 'src/components/HasilPerhitungan.vue'), 'utf8')
   assert.equal(
     hasilSrc.includes('sm:grid-cols-4'),
@@ -401,16 +401,24 @@ test('UXS-06: Struktur HasilPerhitungan bebas tabrakan, Kalkulator awal kosong, 
   assert.ok(kalkSrc.includes("const totalHartaKotor = ref('')"), 'Total harta kotor awal harus kosong (tanpa dummy 250jt)')
   assert.ok(kalkSrc.includes("const biayaJenazah = ref('')"), 'Biaya pemakaman awal harus kosong (tanpa dummy 5jt)')
   assert.equal(/ref\(['"]?250000000['"]?\)/.test(kalkSrc), false, 'KalkulatorFaraid tidak boleh mengisi default dummy 250jt')
-  assert.ok(kalkSrc.includes('const sudahDihitung = ref(false)'), 'Hasil tidak boleh tampil sebelum user menghitung')
-  assert.ok(kalkSrc.includes('const tampilkanContoh = ref(false)'), 'Contoh kasus harus opsional/tersembunyi di awal')
+  assert.equal(kalkSrc.includes('CONTOH_SKENARIO'), false, 'Bagian rekomendasi contoh kasus tidak boleh muncul di KalkulatorFaraid')
+  assert.equal(kalkSrc.includes('Baru pertama kali menghitung waris?'), false)
+  assert.equal(kalkSrc.includes('sudahDihitung'), false, 'Kalkulator harus berjalan realtime tanpa perlu klik tombol hitung')
   assert.ok(kalkSrc.includes('data-testid="empty-hasil-kalkulator"'))
   assert.ok(kalkSrc.includes('data-testid="validasi-kalkulator"'))
 
   const heroSrc = fs.readFileSync(path.join(AKAR, 'src/components/HeroSection.vue'), 'utf8')
-  const howSrc = fs.readFileSync(path.join(AKAR, 'src/components/HowItWorks.vue'), 'utf8')
-  assert.equal(heroSrc.includes('href="#panduan-penggunaan"'), false, 'Jangan gunakan href="#..." pada HashRouter')
-  assert.ok(howSrc.includes('id="panduan-penggunaan"'))
-  assert.ok(howSrc.includes('sessionStorage.setItem(\'konsultasi_prefill\''))
-  assert.ok(howSrc.includes('langkahKalkulator') && howSrc.includes('langkahChatbot'))
-  assert.ok(howSrc.includes('contohPertanyaanAi'))
+  const homeSrc = fs.readFileSync(path.join(AKAR, 'src/pages/HomePage.vue'), 'utf8')
+  assert.ok(heroSrc.includes('Memahami Waris Islam dengan Tenang, Adil, dan Berdalil.'))
+  assert.ok(heroSrc.includes('Buka Kalkulator Faraid'))
+  assert.ok(heroSrc.includes('Konsultasi AI'))
+  assert.equal(heroSrc.includes('Baru Pertama Kali? Mulai dari Sini'), false)
+  assert.equal(homeSrc.includes('HowItWorks'), false)
+  assert.equal(homeSrc.includes('Pilih Cara yang Paling Nyaman'), false)
+  assert.equal(homeSrc.includes('Gambaran Hasil di Kalkulator'), false)
+  assert.equal(homeSrc.includes('Contoh Pertanyaan untuk AI'), false)
+
+  const panduanSrc = fs.readFileSync(path.join(AKAR, 'src/pages/PanduanPage.vue'), 'utf8')
+  assert.ok(panduanSrc.includes('object-cover object-center'))
+  assert.ok(panduanSrc.includes('md:h-[310px]'))
 })

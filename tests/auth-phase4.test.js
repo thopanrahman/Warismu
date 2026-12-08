@@ -350,57 +350,56 @@ test('L4-05: Cookie refresh default SameSite=Strict, Path=/api/auth, HttpOnly, &
 })
 
 // ============================================================================
-// L4-06: Default Sender Email & Validasi Dev vs Production (L-06)
+// L4-06: Validasi Google Apps Script Endpoint & Secret Dev vs Production (L-06)
 // ============================================================================
-test('L4-06: Tanpa default sender hardcoded; onboarding@resend.dev boleh di dev & ditolak di production', async () => {
-  // 1. EMAIL_FROM_ADDRESS kosong -> selalu ditolak (tidak ada lagi warismu@gmail.com hardcoded!)
+test('L4-06: Google Apps Script menolak URL/secret kosong & membedakan validasi dev vs production', async () => {
+  // 1. GOOGLE_APPS_SCRIPT_URL kosong -> selalu ditolak EMAIL_PROVIDER_NOT_CONFIGURED
   await denganEnvSementara(
     {
       NODE_ENV: 'development',
       VERCEL: undefined,
-      EMAIL_PROVIDER: 'brevo',
-      BREVO_API_KEY: 'xkeysib-test',
-      EMAIL_FROM_ADDRESS: '',
+      EMAIL_PROVIDER: 'google_apps_script',
+      GOOGLE_APPS_SCRIPT_URL: '',
+      GOOGLE_APPS_SCRIPT_SECRET: 'rahasia-l4-gas-warismu-minimal-32-karakter-2026',
     },
     () => {
       const r = validasiKonfigurasiEmail()
       assert.equal(r.ok, false)
-      assert.equal(r.code, 'INVALID_EMAIL_SENDER')
+      assert.equal(r.code, 'EMAIL_PROVIDER_NOT_CONFIGURED')
     },
   )
 
-  // 2. Resend development + onboarding@resend.dev -> DIIZINKAN
+  // 2. Local development + http://localhost:5173 + URL /exec resmi -> DIIZINKAN
   await denganEnvSementara(
     {
       NODE_ENV: 'development',
       VERCEL: undefined,
       APP_BASE_URL: 'http://localhost:5173',
-      EMAIL_PROVIDER: 'resend',
-      RESEND_API_KEY: 're_dev_key',
-      EMAIL_FROM_NAME: 'WarisMu',
-      EMAIL_FROM_ADDRESS: 'onboarding@resend.dev',
+      EMAIL_PROVIDER: 'google_apps_script',
+      GOOGLE_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbL4Dev/exec',
+      GOOGLE_APPS_SCRIPT_SECRET: 'rahasia-l4-gas-warismu-minimal-32-karakter-2026',
     },
     () => {
       const r = validasiKonfigurasiEmail({})
       assert.equal(r.ok, true)
-      assert.equal(r.fromAddress, 'onboarding@resend.dev')
+      assert.equal(r.provider, 'google_apps_script')
     },
   )
 
-  // 3. Resend production (VERCEL=1) + onboarding@resend.dev -> DITOLAK
+  // 3. Production (VERCEL=1) + URL /dev atau localhost -> DITOLAK
   await denganEnvSementara(
     {
       NODE_ENV: 'development',
       VERCEL: '1',
       APP_BASE_URL: 'https://warismu.example.id',
-      EMAIL_PROVIDER: 'resend',
-      RESEND_API_KEY: 're_prod_key',
-      EMAIL_FROM_ADDRESS: 'onboarding@resend.dev',
+      EMAIL_PROVIDER: 'google_apps_script',
+      GOOGLE_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbL4Prod/dev',
+      GOOGLE_APPS_SCRIPT_SECRET: 'rahasia-l4-gas-warismu-minimal-32-karakter-2026',
     },
     () => {
       const r = validasiKonfigurasiEmail({})
       assert.equal(r.ok, false)
-      assert.equal(r.code, 'INVALID_EMAIL_SENDER_PRODUCTION')
+      assert.equal(r.code, 'INVALID_EMAIL_ENDPOINT_URL')
     },
   )
 })

@@ -82,7 +82,7 @@ export default {
       fontFamily: {
         sans: ['"Plus Jakarta Sans"', 'Nunito', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         display: ['Fraunces', 'ui-serif', 'Georgia', 'serif'],
-        arabic: ['Amiri', 'serif'],
+        arabic: ['Amiri', '"Noto Naskh Arabic"', 'serif'],
       },
       boxShadow: {
         subtle: '0 1px 3px rgba(13, 35, 27, 0.05)',

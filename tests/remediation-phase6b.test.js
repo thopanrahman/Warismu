@@ -765,9 +765,9 @@ test('R6B-07 (F6-L01 & F6-L02): konfigurasiKurang menolak JWT_SECRET < 32 char, 
     },
   )
 
-  // 2. F6-L02a: Default EMAIL_PROVIDER sekarang 'resend' (selaras kebijakan provider tunggal Resend)
+  // 2. F6-L02a: Default EMAIL_PROVIDER sekarang 'google_apps_script' (pasca migrasi dari Resend)
   await denganEnvSementara({ EMAIL_PROVIDER: undefined }, () => {
-    assert.equal(pilihProviderEmail(), 'resend')
+    assert.equal(pilihProviderEmail(), 'google_apps_script')
   })
 
   // 3. F6-L02b: Pesan HTTP 500 tidak membocorkan nama variabel env (DATABASE_URL / JWT_SECRET)

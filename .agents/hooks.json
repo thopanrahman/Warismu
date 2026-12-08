@@ -1,0 +1,39 @@
+{
+  "figma-audit-session": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node scripts/figma-audit-logger.mjs",
+        "timeout": 10
+      }
+    ]
+  },
+  "figma-write-approval": {
+    "PreToolUse": [
+      {
+        "matcher": "^(call_mcp_tool|mcp_tool)$|.*(use_figma|create_new_file|generate_figma_design|send_code_to_figma|upload_assets|create_branch|generate_diagram|generate_image|generate_vector_illustration|add_code_connect_map|send_code_connect_mappings|create_shader|update_shader|create_generative_plugin|update_generative_plugin|weave_build_workflow|weave_upload_asset|weave_run_tool|weave_run_model|weave_cancel_tool_run).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/figma-audit-logger.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "figma-audit-logger": {
+    "PostToolUse": [
+      {
+        "matcher": "^(write_file|edit_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_tool)$|.*(figma|create_new_file|create_session|create_branch|upload_assets|download_assets|export_video|generate_diagram|generate_image|generate_vector_illustration|get_design_context|get_screenshot|get_metadata|get_variable_defs|get_comments|get_motion_context|get_figjam|search_design_system|get_libraries|code_connect|shader|generative_plugin|weave_|whoami).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/figma-audit-logger.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

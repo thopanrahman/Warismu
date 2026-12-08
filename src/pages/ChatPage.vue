@@ -34,21 +34,6 @@ const areaPesan = ref(null)
 const inputRef = ref(null)
 let idCounter = Date.now()
 
-const contohPertanyaanAwal = [
-  {
-    judul: 'Hitung kasus keluarga',
-    teks: 'Ayah meninggal, meninggalkan 1 istri, 1 anak laki-laki, dan 1 anak perempuan. Harta bersih Rp 300 juta tanpa hutang.',
-  },
-  {
-    judul: 'Tanya hak anak angkat',
-    teks: 'Apakah anak angkat mendapat bagian warisan dalam hukum waris Islam?',
-  },
-  {
-    judul: 'Tanya aturan hutang & wasiat',
-    teks: 'Apa saja kewajiban yang harus diselesaikan sebelum harta warisan dibagi?',
-  },
-]
-
 // Status akun
 const pengguna = ref(ambilPengguna())
 const sudahMasuk = computed(() => !!pengguna.value)
@@ -69,6 +54,7 @@ function ringkasPesan(p) {
     teks: p.teks,
     tanya_lanjutan: Array.isArray(p.tanya_lanjutan) ? p.tanya_lanjutan : [],
     data_saat_ini: p.data_saat_ini ?? null,
+    tampilkan_formulir: p.tampilkan_formulir === true,
     selesai: Boolean(p.selesai),
     mode: p.mode ?? null,
     hasil: p.hasil ?? null,
@@ -293,6 +279,7 @@ function terapkanPayloadSelesai(bubbleBot, data, isi) {
   bubbleBot.teks = teksFinal
   bubbleBot.tanya_lanjutan = Array.isArray(data?.tanya_lanjutan) ? data.tanya_lanjutan : []
   bubbleBot.data_saat_ini = data?.data_saat_ini ?? null
+  bubbleBot.tampilkan_formulir = data?.tampilkan_formulir === true
   bubbleBot.selesai = Boolean(data?.selesai)
   bubbleBot.mode = data?.mode ?? null
   bubbleBot.hasil = data?.hasil ?? bubbleBot.hasil ?? null
@@ -336,6 +323,7 @@ async function mintaJawaban(isi) {
         teks: '',
         tanya_lanjutan: [],
         data_saat_ini: null,
+        tampilkan_formulir: false,
         selesai: false,
         mode: null,
         hasil: null,
@@ -526,17 +514,31 @@ function cobaUlang() {
 async function laporkan(id) {
   const b = daftarPesan.find((p) => p.id === id)
   if (!b) return
-  const sebelumnya = b.dilapor
-  b.dilapor = !sebelumnya
-  if (!sudahMasuk.value) return
+  if (!sudahMasuk.value) {
+    galatRiwayat.value = 'Silakan masuk ke akun WarisMu terlebih dahulu untuk melaporkan jawaban AI.'
+    return
+  }
+  if (b.dilapor) return
 
+  const payloadLaporan = {
+    alasan: `Jawaban nomor ${daftarPesan.indexOf(b) + 1}: ${b.teks.slice(0, 200)}`,
+    ...(typeof sesiAktifId.value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sesiAktifId.value)
+      ? { sessionId: sesiAktifId.value }
+      : {}),
+  }
+
+  b.dilapor = true
   const { ok, status } = await panggilApi('/api/laporan', {
     method: 'POST',
-    body: JSON.stringify({ alasan: `Jawaban nomor ${daftarPesan.indexOf(b) + 1}: ${b.teks.slice(0, 200)}` }),
+    body: JSON.stringify(payloadLaporan),
   })
-  if (status === 401) return sesiHabis()
+  if (status === 401) {
+    b.dilapor = false
+    return sesiHabis()
+  }
   if (!ok) {
-    b.dilapor = sebelumnya
+    b.dilapor = false
     galatRiwayat.value = 'Laporan gagal dikirim ke server. Coba lagi.'
     return
   }
@@ -722,8 +724,8 @@ async function hapusSemua() {
             to="/kalkulator"
             class="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-forest-900/15 text-forest-900 text-xs font-bold hover:bg-forest-50 transition-colors"
           >
-            <i class="fa-solid fa-calculator text-xs"></i>
-            <span>Kalkulator Waris</span>
+            <i class="fa-solid fa-calculator text-xs" aria-hidden="true"></i>
+            <span>Kalkulator Faraid</span>
           </RouterLink>
 
           <button
@@ -793,22 +795,22 @@ async function hapusSemua() {
         </button>
       </div>
 
-      <!-- EMPTY STATE: Sapaan Tenang + Input di Tengah -->
+      <!-- EMPTY STATE: Sapaan Tenang & Input di Tengah (Sesuai Referensi Gambar 5) -->
       <div
         v-if="belumMulai && !sedangMengetik"
         class="flex-1 overflow-y-auto px-4 sm:px-6 py-8 flex flex-col"
       >
         <div class="my-auto flex flex-col items-center max-w-2xl mx-auto w-full text-center">
           <BrandLogo class="w-14 h-14 mb-4 shrink-0" />
-          <h2 class="font-display font-bold text-2xl sm:text-3xl text-forest-950 leading-tight">
-            Assalamualaikum. Ada pertanyaan seputar pembagian waris?
+          <h2 class="font-display font-bold text-2xl sm:text-4xl text-forest-950 leading-tight max-w-xl">
+            Assalamualaikum. Ada yang bisa WarisMu bantu seputar pembagian waris?
           </h2>
-          <p class="text-sm text-ink-600 mt-2 max-w-lg leading-relaxed">
-            Ceritakan kondisi keluarga Anda dengan bahasa sehari-hari, atau tanyakan aturan waris Islam. Jawaban akan muncul secara bertahap.
+          <p class="text-sm sm:text-base text-ink-600 mt-3 max-w-lg leading-relaxed">
+            Ceritakan kondisi keluarga Anda secara bebas dalam bahasa sehari-hari, atau tanyakan hal seputar hukum waris Islam.
           </p>
 
           <!-- Central Input Area -->
-          <div class="w-full mt-7">
+          <div class="w-full mt-8">
             <div
               class="flex items-end gap-2 bg-white border border-forest-900/20 rounded-2xl p-2 pl-4 shadow-card focus-within:ring-2 focus-within:ring-forest-900/30 transition-all"
             >
@@ -817,7 +819,7 @@ async function hapusSemua() {
                 v-model="pesanBaru"
                 rows="1"
                 maxlength="2000"
-                placeholder="Contoh: Ayah wafat meninggalkan 1 istri, 2 anak, harta Rp 200 juta..."
+                placeholder="Ceritakan kondisi keluarga atau tanyakan hukum waris..."
                 class="flex-1 min-w-0 bg-transparent resize-none outline-none text-sm py-2.5 max-h-32 text-ink-900 placeholder:text-ink-400"
                 @input="autoResize"
                 @keydown.enter.exact.prevent="kirimPesan()"
@@ -834,31 +836,12 @@ async function hapusSemua() {
                 "
                 @click="kirimPesan()"
               >
-                <i class="fa-solid fa-arrow-up text-sm"></i>
+                <i class="fa-solid fa-arrow-up text-sm" aria-hidden="true"></i>
               </button>
             </div>
 
-            <!-- Contoh pertanyaan cepat agar pengguna baru langsung tahu harus mulai dari mana -->
-            <div class="grid sm:grid-cols-3 gap-2.5 mt-4 text-left">
-              <button
-                v-for="(item, idx) in contohPertanyaanAwal"
-                :key="idx"
-                type="button"
-                class="p-3 rounded-xl bg-white border border-forest-900/12 hover:border-forest-900/30 hover:bg-forest-50/70 transition-all text-left group"
-                @click="kirimPesan(item.teks)"
-              >
-                <p class="text-[11px] font-bold text-forest-800 flex items-center justify-between gap-1">
-                  <span>{{ item.judul }}</span>
-                  <i class="fa-solid fa-arrow-right text-[10px] opacity-60 group-hover:opacity-100"></i>
-                </p>
-                <p class="text-xs text-ink-600 mt-1 leading-relaxed line-clamp-2">
-                  {{ item.teks }}
-                </p>
-              </button>
-            </div>
-
-            <p class="text-[11px] text-ink-500 mt-3 leading-relaxed">
-              Hasil ini adalah simulasi untuk belajar berdasarkan aturan waris Islam dan KHI, bukan fatwa atau putusan resmi Pengadilan Agama.
+            <p class="text-[11px] text-ink-500 mt-3 leading-relaxed max-w-xl mx-auto">
+              Hasil simulasi bersifat edukatif berdasarkan hukum faraid &amp; KHI, bukan fatwa atau putusan hukum resmi. Konsultasikan ke ahli faraid atau Pengadilan Agama.
             </p>
           </div>
         </div>
@@ -935,7 +918,7 @@ async function hapusSemua() {
             </button>
           </div>
           <p class="text-[11px] text-ink-500 mt-2 text-center leading-relaxed">
-            Hasil ini adalah simulasi untuk belajar berdasarkan aturan waris Islam dan KHI, bukan fatwa atau putusan resmi Pengadilan Agama.
+            Hasil simulasi bersifat edukatif berdasarkan hukum faraid &amp; KHI, bukan fatwa atau putusan hukum resmi. Konsultasikan ke ahli faraid atau Pengadilan Agama.
           </p>
         </div>
       </template>
@@ -955,9 +938,9 @@ async function hapusSemua() {
           <span class="w-12 h-12 rounded-xl bg-danger-soft text-danger grid place-items-center text-xl mb-4">
             <i class="fa-solid fa-trash-can"></i>
           </span>
-          <h3 id="judul-hapus" class="font-display font-bold text-xl text-ink-900">
+          <h2 id="judul-hapus" class="font-display font-bold text-xl text-ink-900">
             Hapus Semua Riwayat Percakapan?
-          </h3>
+          </h2>
           <p class="text-xs sm:text-sm text-ink-600 leading-relaxed mt-2">
             Seluruh riwayat konsultasi yang tersimpan akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.
           </p>

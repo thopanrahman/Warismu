@@ -168,17 +168,16 @@ function apiLokalDev() {
       server.httpServer?.once('listening', () => {
         const { logger } = server.config
         const tanda = (kunci) => (process.env[kunci] ? 'terisi' : 'KOSONG')
-        logger.info('  API lokal: /api/chat + /api/auth/* + /api/riwayat + /api/laporan aktif')
+        logger.info('  API lokal: /api/chat + /api/auth/* + /api/riwayat + /api/laporan + /api/kontak aktif')
         logger.info(
           `  Kunci api : GEMINI ${tanda('GEMINI_API_KEY')} | DEEPSEEK ${tanda('DEEPSEEK_API_KEY')} | OPENROUTER ${tanda('OPENROUTER_API_KEY')} | NVIDIA ${tanda('NVIDIA_API_KEY')} | OPENAI ${tanda('OPENAI_API_KEY')}`,
         )
         logger.info(
           `  Lainnya   : DATABASE_URL ${tanda('DATABASE_URL')} | JWT_SECRET ${tanda('JWT_SECRET')}`,
         )
-        const providerEmail = String(process.env.EMAIL_PROVIDER || 'resend').trim().toLowerCase()
-        const kunciEmail = providerEmail === 'resend' ? 'RESEND_API_KEY' : 'BREVO_API_KEY'
+        const providerEmail = String(process.env.EMAIL_PROVIDER || 'google_apps_script').trim().toLowerCase()
         logger.info(
-          `  Email     : PROVIDER ${providerEmail} | ${kunciEmail} ${tanda(kunciEmail)} | FROM ${tanda('EMAIL_FROM_ADDRESS')}`,
+          `  Email     : PROVIDER ${providerEmail} | GOOGLE_APPS_SCRIPT_URL ${tanda('GOOGLE_APPS_SCRIPT_URL')} | GOOGLE_APPS_SCRIPT_SECRET ${tanda('GOOGLE_APPS_SCRIPT_SECRET')}`,
         )
       })
     },

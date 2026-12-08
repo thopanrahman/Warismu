@@ -1,0 +1,554 @@
+{
+  "$schema": "https://warismu.local/schemas/figma-map.v1.json",
+  "schemaVersion": "1.0.0",
+  "project": {
+    "name": "WarisMu",
+    "description": "Asisten Edukasi dan Simulasi Waris Islam (Faraid) berbasis Vue 3 + Tailwind CSS + Vercel Serverless",
+    "framework": "vue3-vite-tailwind",
+    "routerMode": "hash",
+    "designSystemDoc": "docs/design/DESIGN_SYSTEM.md",
+    "tailwindConfig": "tailwind.config.js",
+    "globalStyles": "src/styles/main.css",
+    "auditDoc": "docs/audit/FIGMA_SYNC_AUDIT.md",
+    "auditLog": ".agents/audit-log.jsonl"
+  },
+  "figma": {
+    "status": "pending_new_file",
+    "fileKey": null,
+    "fileUrl": "",
+    "fileName": "WarisMu - Design System & UI Audit",
+    "editorType": "design",
+    "planKey": null,
+    "projectId": null,
+    "auditSpecNodeId": null,
+    "lastFullSyncAt": null,
+    "previousFileNote": "Pemilik proyek memiliki file Figma lama, tetapi memutuskan membuat file Figma baru yang terstruktur penuh untuk audit agy CLI.",
+    "plannedPages": [
+      {
+        "key": "audit-spec",
+        "name": "00 · Audit & Spec Log",
+        "pageId": null,
+        "purpose": "Embedded Figma Spec / Changelog Audit sinkronisasi kode dan desain WarisMu"
+      },
+      {
+        "key": "foundation",
+        "name": "01 · Design Tokens & Foundation",
+        "pageId": null,
+        "purpose": "Variables warna (forest/waris/sage/ink/dalil/danger), tipografi (Fraunces, Plus Jakarta Sans, Amiri), spacing, radius, dan shadow"
+      },
+      {
+        "key": "components",
+        "name": "02 · Components",
+        "pageId": null,
+        "purpose": "13 komponen UI aktif WarisMu (navigasi, kalkulator, hasil faraid, chat, modal, form)"
+      },
+      {
+        "key": "pages-core",
+        "name": "03 · Pages - Public & Faraid",
+        "pageId": null,
+        "purpose": "7 halaman utama publik, kalkulator faraid, chat konsultasi, panduan, tentang, dan kontak"
+      },
+      {
+        "key": "pages-auth",
+        "name": "04 · Pages - Auth Flow",
+        "pageId": null,
+        "purpose": "5 halaman alur autentikasi Dual-Token (daftar, masuk, verifikasi email, lupa password, reset password)"
+      }
+    ]
+  },
+  "policy": {
+    "mode": "write-with-per-action-approval",
+    "enforceHookGate": true,
+    "requireApprovalFor": [
+      "create_new_file",
+      "use_figma:write",
+      "generate_figma_design",
+      "figma.spec:write",
+      "code_connect:write"
+    ],
+    "allowWithoutExtraGate": [
+      "whoami",
+      "get_design_context",
+      "get_screenshot",
+      "get_metadata",
+      "get_variable_defs",
+      "get_libraries",
+      "search_design_system",
+      "use_figma:read"
+    ],
+    "mandatoryPreSyncChecks": [
+      "Periksa kesesuaian token warna antara tailwind.config.js dan docs/design/DESIGN_SYSTEM.md",
+      "Pastikan tidak ada em dash (—), angka fiktif, atau tombol mati (Anti-Slop)",
+      "Jangan mengubah atau menebak hasil perhitungan faraid deterministik di UI",
+      "Catat hasil audit dua arah ke docs/audit/FIGMA_SYNC_AUDIT.md dan spec/log Figma"
+    ]
+  },
+  "tokens": [
+    {
+      "id": "token-tailwind",
+      "name": "Tailwind Theme Tokens",
+      "sourcePath": "tailwind.config.js",
+      "figmaPageKey": "foundation",
+      "figmaCollectionId": null,
+      "figmaNodeId": null,
+      "syncStatus": "unlinked",
+      "notes": "Sumber token warna aktif di build produksi (forest-900=#1d3e32, canvas=#fbfcf9, ink-900=#13251c, dalil-500=#b47a18, danger=#b91c1c)."
+    },
+    {
+      "id": "token-main-css",
+      "name": "Global Styles & Typography Rules",
+      "sourcePath": "src/styles/main.css",
+      "figmaPageKey": "foundation",
+      "figmaCollectionId": null,
+      "figmaNodeId": null,
+      "syncStatus": "unlinked",
+      "notes": "Font display Fraunces, body Plus Jakarta Sans, Arabic Amiri RTL, grain overlay 2%, focus-visible, print styles, reduced-motion."
+    },
+    {
+      "id": "token-design-doc",
+      "name": "Master Design System Specification",
+      "sourcePath": "docs/design/DESIGN_SYSTEM.md",
+      "figmaPageKey": "audit-spec",
+      "figmaCollectionId": null,
+      "figmaNodeId": null,
+      "syncStatus": "drift_detected",
+      "notes": "Drift awal terdeteksi: beberapa nilai hex di DESIGN_SYSTEM.md (mis. forest-900=#0f3b29, canvas=#fbfdfa) berbeda dari tailwind.config.js (forest-900=#1d3e32, canvas=#fbfcf9). Rekonsiliasi sebelum publish Variables di Figma."
+    }
+  ],
+  "layout": [
+    {
+      "id": "app-shell",
+      "name": "App Shell Layout",
+      "sourcePath": "src/App.vue",
+      "figmaPageKey": "components",
+      "figmaNodeId": null,
+      "syncStatus": "unlinked",
+      "usesComponents": ["Navbar", "Footer"],
+      "notes": "Shell utama SPA: Navbar selalu tampil, Footer tersembunyi bila route.meta.tanpaFooter === true (/chat)."
+    },
+    {
+      "id": "router-map",
+      "name": "Vue Router Hash Routes",
+      "sourcePath": "src/router/index.js",
+      "figmaPageKey": "audit-spec",
+      "figmaNodeId": null,
+      "syncStatus": "unlinked",
+      "notes": "12 rute aktif dengan Hash History mode dan route guard guestOnly."
+    }
+  ],
+  "pages": [
+    {
+      "id": "page-home",
+      "name": "HomePage",
+      "title": "Beranda",
+      "route": "/",
+      "sourcePath": "src/pages/HomePage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["HeroSection", "HowItWorks", "ArticleCard", "InfoModal"],
+      "figmaPageKey": "pages-core",
+      "figmaFrameName": "Page / Home (Beranda)",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-kalkulator",
+      "name": "KalkulatorPage",
+      "title": "Kalkulator Faraid",
+      "route": "/kalkulator",
+      "sourcePath": "src/pages/KalkulatorPage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["KalkulatorFaraid", "HasilPerhitungan"],
+      "figmaPageKey": "pages-core",
+      "figmaFrameName": "Page / Kalkulator Faraid",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-chat",
+      "name": "ChatPage",
+      "title": "Chat Konsultasi",
+      "route": "/chat",
+      "sourcePath": "src/pages/ChatPage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": true
+      },
+      "usesComponents": ["ChatSidebar", "ChatBubble", "PanelIcon", "BrandLogo"],
+      "figmaPageKey": "pages-core",
+      "figmaFrameName": "Page / Chat Konsultasi AI",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-about",
+      "name": "AboutPage",
+      "title": "Tentang",
+      "route": "/tentang",
+      "sourcePath": "src/pages/AboutPage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "pages-core",
+      "figmaFrameName": "Page / Tentang WarisMu",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-panduan",
+      "name": "PanduanPage",
+      "title": "Panduan Faraid",
+      "route": "/panduan",
+      "sourcePath": "src/pages/PanduanPage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["ArticleCard"],
+      "figmaPageKey": "pages-core",
+      "figmaFrameName": "Page / Panduan Faraid",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-panduan-detail",
+      "name": "PanduanDetailPage",
+      "title": "Detail Panduan",
+      "route": "/panduan/:id",
+      "sourcePath": "src/pages/PanduanDetailPage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": false
+      },
+      "usesComponents": [],
+      "figmaPageKey": "pages-core",
+      "figmaFrameName": "Page / Detail Panduan",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-contact",
+      "name": "ContactPage",
+      "title": "Kontak",
+      "route": "/kontak",
+      "sourcePath": "src/pages/ContactPage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["ContactForm"],
+      "figmaPageKey": "pages-core",
+      "figmaFrameName": "Page / Kontak",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-register",
+      "name": "RegisterPage",
+      "title": "Daftar Akun",
+      "route": "/daftar",
+      "sourcePath": "src/pages/RegisterPage.vue",
+      "meta": {
+        "guestOnly": true,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "pages-auth",
+      "figmaFrameName": "Auth / Daftar Akun",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-login",
+      "name": "LoginPage",
+      "title": "Masuk",
+      "route": "/masuk",
+      "sourcePath": "src/pages/LoginPage.vue",
+      "meta": {
+        "guestOnly": true,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "pages-auth",
+      "figmaFrameName": "Auth / Masuk",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-verify-email",
+      "name": "VerifyEmailPage",
+      "title": "Verifikasi Email",
+      "route": "/verifikasi-email",
+      "sourcePath": "src/pages/VerifyEmailPage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "pages-auth",
+      "figmaFrameName": "Auth / Verifikasi Email",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-forgot-password",
+      "name": "ForgotPasswordPage",
+      "title": "Lupa Password",
+      "route": "/lupa-password",
+      "sourcePath": "src/pages/ForgotPasswordPage.vue",
+      "meta": {
+        "guestOnly": true,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "pages-auth",
+      "figmaFrameName": "Auth / Lupa Password",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "page-reset-password",
+      "name": "ResetPasswordPage",
+      "title": "Atur Ulang Password",
+      "route": "/reset-password",
+      "sourcePath": "src/pages/ResetPasswordPage.vue",
+      "meta": {
+        "guestOnly": false,
+        "tanpaFooter": false
+      },
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "pages-auth",
+      "figmaFrameName": "Auth / Atur Ulang Password",
+      "figmaNodeId": null,
+      "viewports": ["1440x900", "390x844"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    }
+  ],
+  "components": [
+    {
+      "id": "comp-navbar",
+      "name": "Navbar",
+      "category": "layout",
+      "sourcePath": "src/components/Navbar.vue",
+      "usedBy": ["App.vue"],
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Navigation / Navbar",
+      "figmaNodeId": null,
+      "states": ["guest-desktop", "authenticated-desktop", "mobile-menu-open"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-footer",
+      "name": "Footer",
+      "category": "layout",
+      "sourcePath": "src/components/Footer.vue",
+      "usedBy": ["App.vue"],
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Navigation / Footer",
+      "figmaNodeId": null,
+      "states": ["desktop", "mobile"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-brand-logo",
+      "name": "BrandLogo",
+      "category": "brand",
+      "sourcePath": "src/components/BrandLogo.vue",
+      "usedBy": [
+        "Navbar",
+        "Footer",
+        "InfoModal",
+        "ChatBubble",
+        "ChatSidebar",
+        "AboutPage",
+        "ChatPage",
+        "LoginPage",
+        "RegisterPage",
+        "VerifyEmailPage",
+        "ForgotPasswordPage",
+        "ResetPasswordPage"
+      ],
+      "usesComponents": [],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Brand / Logo",
+      "figmaNodeId": null,
+      "states": ["default", "compact", "dark-surface"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-hero-section",
+      "name": "HeroSection",
+      "category": "landing",
+      "sourcePath": "src/components/HeroSection.vue",
+      "usedBy": ["HomePage"],
+      "usesComponents": [],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Landing / HeroSection",
+      "figmaNodeId": null,
+      "states": ["desktop", "mobile"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-how-it-works",
+      "name": "HowItWorks",
+      "category": "landing",
+      "sourcePath": "src/components/HowItWorks.vue",
+      "usedBy": ["HomePage"],
+      "usesComponents": [],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Landing / HowItWorks",
+      "figmaNodeId": null,
+      "states": ["desktop", "mobile"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-article-card",
+      "name": "ArticleCard",
+      "category": "content",
+      "sourcePath": "src/components/ArticleCard.vue",
+      "usedBy": ["HomePage", "PanduanPage"],
+      "usesComponents": [],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Content / ArticleCard",
+      "figmaNodeId": null,
+      "states": ["default", "hover"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-info-modal",
+      "name": "InfoModal",
+      "category": "overlay",
+      "sourcePath": "src/components/InfoModal.vue",
+      "usedBy": ["HomePage"],
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Overlay / InfoModal",
+      "figmaNodeId": null,
+      "states": ["open"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-kalkulator-faraid",
+      "name": "KalkulatorFaraid",
+      "category": "faraid",
+      "sourcePath": "src/components/KalkulatorFaraid.vue",
+      "usedBy": ["KalkulatorPage"],
+      "usesComponents": ["HasilPerhitungan"],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Faraid / KalkulatorFaraid",
+      "figmaNodeId": null,
+      "states": ["empty", "filled-with-secondary-heirs", "validation-error"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-hasil-perhitungan",
+      "name": "HasilPerhitungan",
+      "category": "faraid",
+      "sourcePath": "src/components/HasilPerhitungan.vue",
+      "usedBy": ["KalkulatorFaraid"],
+      "usesComponents": [],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Faraid / HasilPerhitungan",
+      "figmaNodeId": null,
+      "states": ["normal", "special-case-aul-radd", "with-mahjub-list", "print"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-chat-sidebar",
+      "name": "ChatSidebar",
+      "category": "chat",
+      "sourcePath": "src/components/ChatSidebar.vue",
+      "usedBy": ["ChatPage"],
+      "usesComponents": ["PanelIcon", "BrandLogo"],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Chat / ChatSidebar",
+      "figmaNodeId": null,
+      "states": ["expanded-guest", "expanded-auth", "collapsed", "mobile-drawer"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-chat-bubble",
+      "name": "ChatBubble",
+      "category": "chat",
+      "sourcePath": "src/components/ChatBubble.vue",
+      "usedBy": ["ChatPage"],
+      "usesComponents": ["BrandLogo"],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Chat / ChatBubble",
+      "figmaNodeId": null,
+      "states": ["user-message", "assistant-qna", "assistant-faraid-result", "streaming-loading", "mock-fallback"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-panel-icon",
+      "name": "PanelIcon",
+      "category": "icon",
+      "sourcePath": "src/components/PanelIcon.vue",
+      "usedBy": ["ChatPage", "ChatSidebar"],
+      "usesComponents": [],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Icon / PanelIcon",
+      "figmaNodeId": null,
+      "states": ["open", "closed"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    },
+    {
+      "id": "comp-contact-form",
+      "name": "ContactForm",
+      "category": "form",
+      "sourcePath": "src/components/ContactForm.vue",
+      "usedBy": ["ContactPage"],
+      "usesComponents": [],
+      "figmaPageKey": "components",
+      "figmaComponentName": "Form / ContactForm",
+      "figmaNodeId": null,
+      "states": ["default", "validation-error", "submitted-mailto"],
+      "syncStatus": "unlinked",
+      "lastAuditedAt": null
+    }
+  ]
+}

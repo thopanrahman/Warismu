@@ -11,7 +11,7 @@ const statusVerifikasi = ref('memuat') // 'memuat' | 'sukses' | 'gagal'
 const pesan = ref('Sedang memverifikasi tautan email Anda…')
 const kodeGalat = ref('')
 
-const BATAS_WAKTU_API = 10_000
+const BATAS_WAKTU_API = 20_000
 
 // Form kirim ulang bila token kedaluwarsa / tidak valid
 const emailUlang = ref(String(route.query.email || ''))

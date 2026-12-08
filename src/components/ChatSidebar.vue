@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PanelIcon from './PanelIcon.vue'
 import BrandLogo from './BrandLogo.vue'
-import { ambilPengguna, keluarAkun } from '../lib/akun.js'
+import { ambilPengguna, buatInisialNama, keluarAkun } from '../lib/akun.js'
 
+const route = useRoute()
 const router = useRouter()
 
 const props = defineProps({
@@ -20,12 +21,16 @@ const pengguna = ref(ambilPengguna())
 function sinkronPengguna() {
   pengguna.value = ambilPengguna()
 }
+watch(
+  () => route.fullPath,
+  () => {
+    sinkronPengguna()
+  },
+)
 onMounted(() => window.addEventListener('warismu:auth-changed', sinkronPengguna))
 onUnmounted(() => window.removeEventListener('warismu:auth-changed', sinkronPengguna))
-const inisial = computed(() => {
-  const n = pengguna.value?.nama || '?'
-  return n.trim().charAt(0).toUpperCase()
-})
+
+const inisial = computed(() => buatInisialNama(pengguna.value?.nama))
 
 async function keluar() {
   await keluarAkun()
@@ -220,34 +225,41 @@ const kelompok = computed(() =>
         <div class="p-3 border-t border-forest-900/60 space-y-2">
           <div
             v-if="pengguna"
-            class="flex items-center justify-between p-2 rounded-xl bg-forest-900/80 border border-forest-800"
+            data-testid="sidebar-user-profile"
+            class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-forest-900/80 border border-forest-800"
           >
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="w-7 h-7 rounded-full bg-forest-700 text-white text-xs font-bold grid place-items-center shrink-0">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span
+                data-testid="sidebar-user-avatar"
+                class="w-8 h-8 rounded-full bg-forest-700 text-white text-xs font-bold grid place-items-center shrink-0 tracking-wide"
+              >
                 {{ inisial }}
               </span>
-              <span class="text-xs font-bold text-white truncate">{{ pengguna.nama }}</span>
+              <span data-testid="sidebar-user-name" class="text-xs font-bold text-white truncate">
+                {{ pengguna.nama }}
+              </span>
             </div>
             <button
               type="button"
-              class="text-xs text-forest-300 hover:text-danger-light p-1"
+              class="text-xs text-forest-300 hover:text-danger-light p-1.5 rounded-lg hover:bg-white/5 transition-colors shrink-0"
               title="Keluar"
+              aria-label="Keluar dari akun"
               @click="keluar"
             >
-              <i class="fa-solid fa-arrow-right-from-bracket"></i>
+              <i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i>
             </button>
           </div>
 
-          <div
+          <RouterLink
             v-else
-            class="p-2.5 rounded-xl bg-forest-900/60 border border-forest-800 text-[11px] text-forest-300"
+            to="/daftar"
+            data-testid="sidebar-register-cta"
+            class="w-full h-11 px-4 rounded-xl bg-white text-forest-950 font-bold text-xs flex items-center justify-center gap-2 hover:bg-forest-50 transition-all shadow-subtle active:scale-95"
+            @click="$emit('tutup')"
           >
-            <p class="font-bold text-white mb-0.5">Mode Tamu</p>
-            <p>Riwayat tidak disimpan ke server.</p>
-            <RouterLink to="/daftar" class="font-bold text-forest-200 underline mt-1 inline-block hover:text-white">
-              Daftar akun gratis &rarr;
-            </RouterLink>
-          </div>
+            <i class="fa-solid fa-user-plus text-xs text-forest-700" aria-hidden="true"></i>
+            <span>Daftar Akun Gratis</span>
+          </RouterLink>
 
           <button
             v-if="total > 0"
@@ -255,7 +267,7 @@ const kelompok = computed(() =>
             class="w-full py-1.5 text-[11px] font-bold text-forest-400 hover:text-danger-light transition-colors text-center"
             @click="$emit('hapus')"
           >
-            <i class="fa-solid fa-trash-can mr-1"></i> Hapus Semua Riwayat
+            <i class="fa-solid fa-trash-can mr-1" aria-hidden="true"></i> Hapus Semua Riwayat
           </button>
         </div>
       </aside>

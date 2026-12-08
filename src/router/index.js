@@ -62,7 +62,7 @@ const router = createRouter({
 router.beforeEach((to) => evaluasiPenjagaRute(to))
 
 router.afterEach((to) => {
-  document.title = `${to.meta.title ?? 'WarisMu'} — Asisten Waris Islam`
+  document.title = `${to.meta.title ?? 'WarisMu'} — WarisMu`
 })
 
 export default router

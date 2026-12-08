@@ -1,23 +1,12 @@
 // ============================================================================
-// SUITE PENGUJIAN FASE 3 — INTEGRASI EMAIL TRANSAKSIONAL WARISMU (C-01)
+// SUITE PENGUJIAN FASE 3 — INTEGRASI EMAIL TRANSAKSIONAL WARISMU (GOOGLE APPS SCRIPT)
 // ----------------------------------------------------------------------------
-// CATATAN KETERBATASAN LINGKUNGAN UJI (TRANSPARANSI):
-//   - Pengujian otomatis ini menggunakan mock HTTP provider (`globalThis.fetch`)
-//     dan simulator PostgreSQL in-memory agar deterministik tanpa mengirim email
-//     sungguhan setiap kali `npm test` dijalankan.
-//   - Pengiriman email nyata melalui Brevo/Resend ke kotak masuk asli tetap
-//     berstatus integrasi eksternal (dijalankan manual dengan
-//     `node tests/integration/email-real.integration.mjs <email>` setelah API key
-//     & sender terverifikasi dikonfigurasi oleh pemilik proyek).
-//
-// CAKUPAN 16 SKENARIO WAJIB FASE 3:
-//   E3-01: Pengiriman email verifikasi & reset password berhasil (Brevo & Resend, HTML + teks, 1x send)
-//   E3-02: API key tidak tersedia & penolakan auto-switch diam-diam antar provider
-//   E3-03: API key salah (HTTP 401/403 -> EMAIL_AUTH_ERROR), HTTP error (500/429), timeout, & unreachable
-//   E3-04: Keamanan URL produksi (tolak localhost, paksa HTTPS) & validasi pengirim (tolak vercel.app, onboarding@resend.dev prod)
-//   E3-05: Alur end-to-end verifikasi email (daftar, resend batalkan token lama, expired, reuse, invalid)
-//   E3-06: Alur end-to-end forgot/reset password (anti-enumerasi, expired, reuse, ubah sandi, cabut semua sesi RT+AT)
-//   E3-07: Kegagalan provider tidak menghasilkan sukses palsu, menginvalidasi token DB, & zero secret leak di log
+// CAKUPAN SKENARIO WAJIB FASE 3 (DISELARASKAN DENGAN GOOGLE APPS SCRIPT):
+//   E3-01: Pengiriman email verifikasi & reset berhasil (HMAC-SHA256, 1x call, multi-penerima)
+//   E3-02: Secret/URL kosong ditolak & provider lama (resend/brevo/console) ditolak eksplisit
+//   E3-03: Error upstream (401/403, 429, 500, timeout, network, HTML redirect) tanpa retry ganda & zero secret leak
+//   E3-04: Keamanan URL produksi (tolak localhost, paksa HTTPS) & validasi URL/secret Apps Script
+//   E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend, forgot/reset, & failure tanpa sukses palsu)
 //   E3-08: Perlindungan referrer policy, URL token scrubbing, & timeout frontend pada halaman verifikasi/reset
 // ============================================================================
 import test from 'node:test'
@@ -40,6 +29,9 @@ import { bersihkanMemoriRateLimit } from '../lib/rateLimit.js'
 
 process.env.JWT_SECRET = 'rahasia-uji-fase3-email-warismu-minimal-32-byte-2026'
 process.env.DATABASE_URL = 'postgresql://mock:mock@localhost:6543/warismu'
+
+const GAS_URL_E3 = 'https://script.google.com/macros/s/AKfycbFase3WarisMuTest/exec'
+const GAS_SECRET_E3 = 'rahasia-fase3-gas-warismu-minimal-32-karakter-2026'
 
 function denganEnvSementara(patch, fn) {
   const backup = { ...process.env }
@@ -233,12 +225,7 @@ function buatSimulatorAuthEmail() {
     throw new Error('SQL tidak ditangani simulator Fase 3: ' + q)
   }
 
-  // Menggunakan REAL mailer (`kirimEmailVerifikasi`, `kirimEmailResetPassword`, `apakahProviderEmailSiap`)
-  // agar jalur auth -> mailer -> fetch benar-benar teruji end-to-end!
-  const authHandler = buatHandlerAuth({
-    queryFn,
-    konfigurasiKurang: () => false,
-  })
+  const authHandler = buatHandlerAuth({ queryFn, konfigurasiKurang: () => false })
   const riwayatHandler = buatHandlerRiwayat({ queryFn, konfigurasiKurang: () => false })
   return { users, authTokens, authSessions, authHandler, riwayatHandler }
 }
@@ -263,101 +250,75 @@ function panggil(handler, { method = 'POST', url = '/api/auth/login', headers = 
   })
 }
 
-function ekstrakTokenDariTautan(teks) {
-  const m = /[?&]token=([a-f0-9]{64})/i.exec(String(teks || ''))
-  return m ? m[1] : ''
-}
-
 function ambilRtCookie(setCookie) {
   const m = /warismu_rt=([^;]*)/.exec(setCookie || '')
   return m ? decodeURIComponent(m[1]) : ''
 }
 
 // ============================================================================
-// E3-01: Pengiriman Email Verifikasi & Reset Berhasil (Brevo & Resend, HTML+Text, 1x Send)
+// E3-01: Pengiriman Email Verifikasi & Reset Berhasil (Google Apps Script, HMAC, 1x Send)
 // ============================================================================
-test('E3-01: Pengiriman email verifikasi & reset password berhasil via Brevo & Resend (HTML + plain text + 1x call)', async () => {
+test('E3-01: Pengiriman email verifikasi & reset password berhasil via Google Apps Script (HMAC-SHA256 + 1x call)', async () => {
   const fetchAsli = globalThis.fetch
   const tokenVerif = 'a'.repeat(64)
   const tokenReset = 'b'.repeat(64)
 
   try {
-    // 1. Provider Brevo (email verifikasi)
     await denganEnvSementara(
       {
         NODE_ENV: 'production',
+        VERCEL: '1',
+        VERCEL_ENV: 'production',
         APP_BASE_URL: 'https://warismu.example.id',
-        EMAIL_PROVIDER: 'brevo',
-        EMAIL_FROM_NAME: 'WarisMu',
-        EMAIL_FROM_ADDRESS: 'noreply@warismu.example.id',
-        BREVO_API_KEY: 'xkeysib-rahasia-brevo-test',
-        RESEND_API_KEY: undefined,
+        EMAIL_PROVIDER: 'google_apps_script',
+        GOOGLE_APPS_SCRIPT_URL: GAS_URL_E3,
+        GOOGLE_APPS_SCRIPT_SECRET: GAS_SECRET_E3,
       },
       async () => {
         let panggilan = 0
-        let payload = null
+        const payloads = []
         globalThis.fetch = async (url, init) => {
           panggilan += 1
-          assert.equal(url, 'https://api.brevo.com/v3/smtp/email')
-          assert.equal(init.headers['api-key'], 'xkeysib-rahasia-brevo-test')
-          payload = JSON.parse(init.body)
-          return new Response(JSON.stringify({ messageId: '<brevo-1>' }), { status: 201 })
+          assert.equal(url, GAS_URL_E3)
+          assert.equal(init.redirect, 'follow')
+          const body = JSON.parse(init.body)
+          // Shared secret TIDAK boleh dikirim mentah di payload maupun header
+          assert.equal(init.body.includes(GAS_SECRET_E3), false)
+          payloads.push(body)
+          return new Response(JSON.stringify({ ok: true, messageId: `gas-${panggilan}`, remainingQuota: 99 }), {
+            status: 200,
+          })
         }
 
-        const r = await kirimEmailVerifikasi({
+        const r1 = await kirimEmailVerifikasi({
           email: 'fatimah@gmail.com',
-          nama: 'Fatimah <script>',
+          nama: 'Fatimah',
           token: tokenVerif,
           req: {},
         })
-        assert.equal(r.ok, true)
-        assert.equal(r.provider, 'brevo')
-        assert.equal(r.messageId, '<brevo-1>')
-        assert.equal(panggilan, 1, 'Harus mengirim tepat 1 kali tanpa retry ganda')
-        assert.equal(payload.sender.name, 'WarisMu')
-        assert.equal(payload.sender.email, 'noreply@warismu.example.id')
-        assert.ok(payload.htmlContent.includes('WARISMU — ASISTEN WARIS ISLAM'))
-        assert.ok(payload.htmlContent.includes(`https://warismu.example.id/#/verifikasi-email?token=${tokenVerif}`))
-        assert.equal(payload.htmlContent.includes('<script>'), false, 'Nama pengguna wajib di-escape HTML')
-        assert.ok(payload.textContent.includes(`https://warismu.example.id/#/verifikasi-email?token=${tokenVerif}`))
-      },
-    )
+        assert.equal(r1.ok, true)
+        assert.equal(r1.provider, 'google_apps_script')
+        assert.equal(r1.messageId, 'gas-1')
+        assert.equal(panggilan, 1)
+        assert.equal(payloads[0].type, 'verification')
+        assert.equal(payloads[0].to, 'fatimah@gmail.com')
+        assert.equal(payloads[0].token, tokenVerif)
+        assert.equal(payloads[0].appBaseUrl, 'https://warismu.example.id')
+        assert.ok(/^[a-f0-9]{64}$/.test(payloads[0].auth.signature))
 
-    // 2. Provider Resend (email reset password)
-    await denganEnvSementara(
-      {
-        NODE_ENV: 'production',
-        APP_BASE_URL: 'https://warismu.example.id',
-        EMAIL_PROVIDER: 'resend',
-        EMAIL_FROM_NAME: 'WarisMu',
-        EMAIL_FROM_ADDRESS: 'noreply@warismu.example.id',
-        RESEND_API_KEY: 're_rahasia_resend_test',
-        BREVO_API_KEY: undefined,
-      },
-      async () => {
-        let panggilan = 0
-        let payload = null
-        globalThis.fetch = async (url, init) => {
-          panggilan += 1
-          assert.equal(url, 'https://api.resend.com/emails')
-          assert.equal(init.headers.Authorization, 'Bearer re_rahasia_resend_test')
-          payload = JSON.parse(init.body)
-          return new Response(JSON.stringify({ id: 're_msg_99' }), { status: 200 })
-        }
-
-        const r = await kirimEmailResetPassword({
-          email: 'fatimah@gmail.com',
-          nama: 'Fatimah',
+        const r2 = await kirimEmailResetPassword({
+          email: 'ahmad@yahoo.co.id',
+          nama: 'Ahmad',
           token: tokenReset,
           req: {},
         })
-        assert.equal(r.ok, true)
-        assert.equal(r.provider, 'resend')
-        assert.equal(r.messageId, 're_msg_99')
-        assert.equal(panggilan, 1)
-        assert.equal(payload.from, 'WarisMu <noreply@warismu.example.id>')
-        assert.ok(payload.html.includes(`https://warismu.example.id/#/reset-password?token=${tokenReset}`))
-        assert.ok(payload.text.includes(`https://warismu.example.id/#/reset-password?token=${tokenReset}`))
+        assert.equal(r2.ok, true)
+        assert.equal(r2.provider, 'google_apps_script')
+        assert.equal(r2.messageId, 'gas-2')
+        assert.equal(panggilan, 2)
+        assert.equal(payloads[1].type, 'password_reset')
+        assert.equal(payloads[1].to, 'ahmad@yahoo.co.id')
+        assert.equal(payloads[1].token, tokenReset)
       },
     )
   } finally {
@@ -366,9 +327,9 @@ test('E3-01: Pengiriman email verifikasi & reset password berhasil via Brevo & R
 })
 
 // ============================================================================
-// E3-02: API Key Tidak Tersedia & Larangan Auto-Switch Provider Diam-Diam
+// E3-02: Secret/URL Kosong Ditolak & Provider Non-GAS Ditolak Eksplisit
 // ============================================================================
-test('E3-02: API key kosong ditolak & memilih EMAIL_PROVIDER=brevo tidak diam-diam berpindah ke Resend', async () => {
+test('E3-02: Konfigurasi Google Apps Script kosong ditolak & EMAIL_PROVIDER tidak didukung ditolak tanpa fallback', async () => {
   const errAsli = console.error
   const fetchAsli = globalThis.fetch
   console.error = () => {}
@@ -377,46 +338,44 @@ test('E3-02: API key kosong ditolak & memilih EMAIL_PROVIDER=brevo tidak diam-di
     let fetchDipanggil = 0
     globalThis.fetch = async () => {
       fetchDipanggil += 1
-      return new Response('{}', { status: 200 })
+      return new Response('{"ok":true}', { status: 200 })
     }
 
-    // 1. Provider brevo dipilih, BREVO_API_KEY kosong, walau RESEND_API_KEY ada -> WAJIB GAGAL, TIDAK pindah ke Resend!
     await denganEnvSementara(
       {
         NODE_ENV: 'development',
-        EMAIL_PROVIDER: 'brevo',
-        EMAIL_FROM_ADDRESS: 'noreply@warismu.example.id',
-        BREVO_API_KEY: undefined,
-        RESEND_API_KEY: 're_ada_tapi_tidak_dipilih',
+        EMAIL_PROVIDER: 'google_apps_script',
+        GOOGLE_APPS_SCRIPT_URL: GAS_URL_E3,
+        GOOGLE_APPS_SCRIPT_SECRET: undefined,
       },
       async () => {
         assert.equal(apakahProviderEmailSiap(), false)
         const r = await kirimEmailTransaksional({
+          type: 'verification',
           kepadaEmail: 'u@mail.com',
           kepadaNama: 'U',
-          subjek: 'Uji',
-          html: '<p>Uji</p>',
-          teks: 'Uji',
+          token: 'a'.repeat(64),
         })
         assert.equal(r.ok, false)
         assert.equal(r.code, 'EMAIL_PROVIDER_NOT_CONFIGURED')
-        assert.equal(fetchDipanggil, 0, 'Tidak boleh diam-diam memanggil provider lain')
+        assert.equal(fetchDipanggil, 0)
       },
     )
 
-    // 2. EMAIL_PROVIDER tidak dikenal (mis. "console") -> ditolak INVALID_EMAIL_PROVIDER
-    await denganEnvSementara(
-      {
-        EMAIL_PROVIDER: 'console',
-        EMAIL_FROM_ADDRESS: 'noreply@warismu.example.id',
-        BREVO_API_KEY: 'xkeysib-test',
-      },
-      async () => {
-        const cek = validasiKonfigurasiEmail()
-        assert.equal(cek.ok, false)
-        assert.equal(cek.code, 'INVALID_EMAIL_PROVIDER')
-      },
-    )
+    for (const provSalah of ['console', 'resend', 'brevo']) {
+      await denganEnvSementara(
+        {
+          EMAIL_PROVIDER: provSalah,
+          GOOGLE_APPS_SCRIPT_URL: GAS_URL_E3,
+          GOOGLE_APPS_SCRIPT_SECRET: GAS_SECRET_E3,
+        },
+        () => {
+          const cek = validasiKonfigurasiEmail()
+          assert.equal(cek.ok, false)
+          assert.equal(cek.code, 'INVALID_EMAIL_PROVIDER')
+        },
+      )
+    }
   } finally {
     console.error = errAsli
     globalThis.fetch = fetchAsli
@@ -424,9 +383,9 @@ test('E3-02: API key kosong ditolak & memilih EMAIL_PROVIDER=brevo tidak diam-di
 })
 
 // ============================================================================
-// E3-03: API Key Salah (401/403), HTTP Error (500/429), Timeout, Unreachable, & Sanitasi Log
+// E3-03: Error Upstream (401, 429, 500, Timeout, Network) & Zero Secret Leak di Log
 // ============================================================================
-test('E3-03: Error provider (API key salah, HTTP 500/429, timeout, jaringan) ditangani jelas tanpa retry ganda & tanpa bocor rahasia', async () => {
+test('E3-03: Error layanan Google Apps Script ditangani jelas tanpa retry ganda & tanpa bocor rahasia', async () => {
   const fetchAsli = globalThis.fetch
   const errAsli = console.error
   const logAsli = console.log
@@ -434,7 +393,7 @@ test('E3-03: Error provider (API key salah, HTTP 500/429, timeout, jaringan) dit
   console.error = (...args) => rekaman.push(JSON.stringify(args))
   console.log = (...args) => rekaman.push(JSON.stringify(args))
 
-  const apiKeyRahasia = 'xkeysib-SUPER-RAHASIA-123456789'
+  const secretRahasia = 'SUPER-RAHASIA-GAS-SECRET-WARISMU-1234567890'
   const tokenRahasia = 'c'.repeat(64)
 
   try {
@@ -442,37 +401,37 @@ test('E3-03: Error provider (API key salah, HTTP 500/429, timeout, jaringan) dit
       {
         NODE_ENV: 'production',
         APP_BASE_URL: 'https://warismu.example.id',
-        EMAIL_PROVIDER: 'brevo',
-        EMAIL_FROM_ADDRESS: 'noreply@warismu.example.id',
-        BREVO_API_KEY: apiKeyRahasia,
+        EMAIL_PROVIDER: 'google_apps_script',
+        GOOGLE_APPS_SCRIPT_URL: GAS_URL_E3,
+        GOOGLE_APPS_SCRIPT_SECRET: secretRahasia,
         EMAIL_TIMEOUT_MS: '120',
       },
       async () => {
-        // 1. API key salah (HTTP 401) -> EMAIL_AUTH_ERROR
+        // 1. JSON 401 INVALID_SIGNATURE dari Apps Script -> EMAIL_AUTH_ERROR
         let jumlahCall = 0
         globalThis.fetch = async () => {
           jumlahCall += 1
-          return new Response(`Unauthorized key ${apiKeyRahasia}`, { status: 401 })
+          return new Response(JSON.stringify({ ok: false, status: 401, code: 'INVALID_SIGNATURE' }), { status: 200 })
         }
         const r401 = await kirimEmailResetPassword({ email: 'a@mail.com', nama: 'A', token: tokenRahasia, req: {} })
         assert.equal(r401.ok, false)
         assert.equal(r401.code, 'EMAIL_AUTH_ERROR')
-        assert.equal(r401.status, 401)
         assert.equal(jumlahCall, 1)
 
-        // 2. HTTP 429 rate limited provider -> EMAIL_PROVIDER_RATE_LIMITED
-        globalThis.fetch = async () => new Response('Too Many Requests', { status: 429 })
+        // 2. JSON 429 EMAIL_QUOTA_EXCEEDED -> EMAIL_PROVIDER_RATE_LIMITED
+        globalThis.fetch = async () =>
+          new Response(JSON.stringify({ ok: false, status: 429, code: 'EMAIL_QUOTA_EXCEEDED' }), { status: 200 })
         const r429 = await kirimEmailResetPassword({ email: 'a@mail.com', nama: 'A', token: tokenRahasia, req: {} })
         assert.equal(r429.ok, false)
         assert.equal(r429.code, 'EMAIL_PROVIDER_RATE_LIMITED')
 
-        // 3. HTTP 500 server provider error -> EMAIL_PROVIDER_HTTP_ERROR
+        // 3. HTTP 500 -> EMAIL_PROVIDER_HTTP_ERROR
         globalThis.fetch = async () => new Response('Internal Server Error', { status: 500 })
         const r500 = await kirimEmailResetPassword({ email: 'a@mail.com', nama: 'A', token: tokenRahasia, req: {} })
         assert.equal(r500.ok, false)
         assert.equal(r500.code, 'EMAIL_PROVIDER_HTTP_ERROR')
 
-        // 4. Timeout (AbortError) -> EMAIL_PROVIDER_TIMEOUT, tepat 1 percobaan (tanpa retry ganda!)
+        // 4. Timeout (AbortError) -> tepat 1 percobaan tanpa retry ganda
         let callTimeout = 0
         globalThis.fetch = (_url, init) => {
           callTimeout += 1
@@ -487,19 +446,18 @@ test('E3-03: Error provider (API key salah, HTTP 500/429, timeout, jaringan) dit
         const rTimeout = await kirimEmailResetPassword({ email: 'a@mail.com', nama: 'A', token: tokenRahasia, req: {} })
         assert.equal(rTimeout.ok, false)
         assert.equal(rTimeout.code, 'EMAIL_PROVIDER_TIMEOUT')
-        assert.equal(callTimeout, 1, 'Timeout tidak boleh memicu retry otomatis yang berisiko email ganda')
+        assert.equal(callTimeout, 1)
 
-        // 5. Provider tidak dapat dihubungi (network failure) -> EMAIL_PROVIDER_NETWORK_ERROR
+        // 5. Network failure -> EMAIL_PROVIDER_NETWORK_ERROR
         globalThis.fetch = async () => {
-          throw new TypeError(`fetch failed for ${tokenRahasia} with ${apiKeyRahasia}`)
+          throw new TypeError(`fetch failed for ${tokenRahasia} with ${secretRahasia}`)
         }
         const rNet = await kirimEmailResetPassword({ email: 'a@mail.com', nama: 'A', token: tokenRahasia, req: {} })
         assert.equal(rNet.ok, false)
         assert.equal(rNet.code, 'EMAIL_PROVIDER_NETWORK_ERROR')
 
-        // Pastikan ZERO kebocoran API key atau raw token di seluruh log!
         const semuaLog = rekaman.join('\n')
-        assert.equal(semuaLog.includes(apiKeyRahasia), false, 'API key dilarang muncul di log!')
+        assert.equal(semuaLog.includes(secretRahasia), false, 'Secret dilarang muncul di log!')
         assert.equal(semuaLog.includes(tokenRahasia), false, 'Raw token dilarang muncul di log!')
       },
     )
@@ -511,10 +469,9 @@ test('E3-03: Error provider (API key salah, HTTP 500/429, timeout, jaringan) dit
 })
 
 // ============================================================================
-// E3-04: Keamanan URL Produksi & Validasi Domain Pengirim (Section 7)
+// E3-04: Keamanan URL Produksi
 // ============================================================================
-test('E3-04: Produksi menolak URL localhost, memaksa HTTPS, menolak sender *.vercel.app & onboarding@resend.dev', async () => {
-  // 1. Localhost ditolak pada produksi, tetapi diizinkan pada development
+test('E3-04: Produksi menolak APP_BASE_URL localhost & otomatis menaikkan HTTP publik ke HTTPS', async () => {
   await denganEnvSementara({ NODE_ENV: 'production', APP_BASE_URL: 'http://localhost:5173' }, () => {
     const r = validasiUrlAplikasi({})
     assert.equal(r.ok, false)
@@ -527,80 +484,15 @@ test('E3-04: Produksi menolak URL localhost, memaksa HTTPS, menolak sender *.ver
     assert.equal(r.baseUrl, 'http://localhost:5173')
   })
 
-  // 2. Domain produksi http:// otomatis dinaikkan ke https://
   await denganEnvSementara({ NODE_ENV: 'production', APP_BASE_URL: 'http://warismu.example.id' }, () => {
     const r = validasiUrlAplikasi({})
     assert.equal(r.ok, true)
     assert.equal(r.baseUrl, 'https://warismu.example.id')
   })
-
-  // 3. Domain pengirim *.vercel.app selalu ditolak
-  await denganEnvSementara(
-    {
-      NODE_ENV: 'production',
-      EMAIL_PROVIDER: 'brevo',
-      BREVO_API_KEY: 'xkeysib-test',
-      EMAIL_FROM_ADDRESS: 'noreply@warismu.vercel.app',
-    },
-    () => {
-      const r = validasiKonfigurasiEmail()
-      assert.equal(r.ok, false)
-      assert.equal(r.code, 'INVALID_EMAIL_SENDER_DOMAIN')
-    },
-  )
-
-  // 4. onboarding@resend.dev diizinkan pada development/local, namun DITOLAK pada produksi!
-  await denganEnvSementara(
-    {
-      NODE_ENV: 'development',
-      VERCEL: undefined,
-      APP_BASE_URL: 'http://localhost:5173',
-      EMAIL_PROVIDER: 'resend',
-      RESEND_API_KEY: 're_test_key',
-      EMAIL_FROM_NAME: 'WarisMu',
-      EMAIL_FROM_ADDRESS: 'onboarding@resend.dev',
-    },
-    () => {
-      const rDev = validasiKonfigurasiEmail({})
-      assert.equal(rDev.ok, true, 'onboarding@resend.dev harus diizinkan pada lingkungan development/local')
-      assert.equal(rDev.provider, 'resend')
-      assert.equal(rDev.fromAddress, 'onboarding@resend.dev')
-      assert.equal(rDev.baseUrl, 'http://localhost:5173')
-    },
-  )
-
-  await denganEnvSementara(
-    {
-      NODE_ENV: 'production',
-      EMAIL_PROVIDER: 'resend',
-      RESEND_API_KEY: 're_test_key',
-      EMAIL_FROM_ADDRESS: 'onboarding@resend.dev',
-    },
-    () => {
-      const r = validasiKonfigurasiEmail()
-      assert.equal(r.ok, false)
-      assert.equal(r.code, 'INVALID_EMAIL_SENDER_PRODUCTION')
-    },
-  )
-
-  // 5. Resend di produksi menolak webmail gratis (@gmail.com) karena butuh domain DNS terverifikasi
-  await denganEnvSementara(
-    {
-      NODE_ENV: 'production',
-      EMAIL_PROVIDER: 'resend',
-      RESEND_API_KEY: 're_test_key',
-      EMAIL_FROM_ADDRESS: 'warismu@gmail.com',
-    },
-    () => {
-      const r = validasiKonfigurasiEmail()
-      assert.equal(r.ok, false)
-      assert.equal(r.code, 'INVALID_EMAIL_SENDER_DOMAIN')
-    },
-  )
 })
 
 // ============================================================================
-// E3-05, E3-06, E3-07: End-to-End Auth + Real Mailer (Verifikasi, Resend, Forgot, Reset, Failure)
+// E3-05, E3-06, E3-07: Siklus Lengkap Auth + Real Mailer Google Apps Script
 // ============================================================================
 test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend, forgot/reset, & gagal tanpa sukses palsu)', async () => {
   const fetchAsli = globalThis.fetch
@@ -613,10 +505,9 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         NODE_ENV: 'development',
         VERCEL: undefined,
         APP_BASE_URL: 'https://warismu.example.id',
-        EMAIL_PROVIDER: 'brevo',
-        EMAIL_FROM_NAME: 'WarisMu',
-        EMAIL_FROM_ADDRESS: 'noreply@warismu.example.id',
-        BREVO_API_KEY: 'xkeysib-e2e-mock-key',
+        EMAIL_PROVIDER: 'google_apps_script',
+        GOOGLE_APPS_SCRIPT_URL: GAS_URL_E3,
+        GOOGLE_APPS_SCRIPT_SECRET: GAS_SECRET_E3,
       },
       async () => {
         bersihkanMemoriRateLimit()
@@ -624,12 +515,12 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         const kotakMasuk = []
 
         globalThis.fetch = async (url, init) => {
-          assert.equal(url, 'https://api.brevo.com/v3/smtp/email')
+          assert.equal(url, GAS_URL_E3)
           kotakMasuk.push(JSON.parse(init.body))
-          return new Response(JSON.stringify({ messageId: `<msg-${kotakMasuk.length}>` }), { status: 201 })
+          return new Response(JSON.stringify({ ok: true, messageId: `gas-${kotakMasuk.length}` }), { status: 200 })
         }
 
-        // 1. Registrasi mengirim email verifikasi nyata (via mock Brevo HTTP)
+        // 1. Registrasi mengirim email verifikasi via Google Apps Script
         const rReg = await panggil(
           sim.authHandler,
           {
@@ -646,10 +537,10 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         assert.equal(rReg.status, 201)
         assert.equal(rReg.data.emailSent, true)
         assert.equal(kotakMasuk.length, 1)
-        const tokenVerif1 = ekstrakTokenDariTautan(kotakMasuk[0].textContent)
+        const tokenVerif1 = kotakMasuk[0].token
         assert.equal(tokenVerif1.length, 64)
 
-        // 2. Resend verification membatalkan token verifikasi lama sehingga token lama tidak bisa dipakai
+        // 2. Resend verification membatalkan token verifikasi lama
         const rResend = await panggil(
           sim.authHandler,
           { url: '/api/auth/resend-verification', body: { email: 'amina@gmail.com' } },
@@ -657,10 +548,9 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         )
         assert.equal(rResend.status, 200)
         assert.equal(kotakMasuk.length, 2)
-        const tokenVerif2 = ekstrakTokenDariTautan(kotakMasuk[1].textContent)
+        const tokenVerif2 = kotakMasuk[1].token
         assert.notEqual(tokenVerif2, tokenVerif1)
 
-        // Token lama harus ditolak 400 TOKEN_ALREADY_USED
         const rPakaiLama = await panggil(
           sim.authHandler,
           { url: '/api/auth/verify-email', body: { token: tokenVerif1 } },
@@ -669,7 +559,6 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         assert.equal(rPakaiLama.status, 400)
         assert.equal(rPakaiLama.data.code, 'TOKEN_ALREADY_USED')
 
-        // Token invalid ditolak 400 INVALID_TOKEN
         const rInvalid = await panggil(
           sim.authHandler,
           { url: '/api/auth/verify-email', body: { token: '0'.repeat(64) } },
@@ -678,7 +567,7 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         assert.equal(rInvalid.status, 400)
         assert.equal(rInvalid.data.code, 'INVALID_TOKEN')
 
-        // Token baru yang dipaksa kedaluwarsa -> 410 TOKEN_EXPIRED
+        // Expired token -> 410
         const barisV2 = [...sim.authTokens.values()].find((t) => t.token_hash === hashToken(tokenVerif2))
         const expAsli = barisV2.expires_at
         barisV2.expires_at = new Date(Date.now() - 10_000).toISOString()
@@ -690,7 +579,7 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         assert.equal(rVExp.status, 410)
         assert.equal(rVExp.data.code, 'TOKEN_EXPIRED')
 
-        // Pulihkan expiry -> verifikasi berhasil (200), lalu pakai ulang ditolak (400)
+        // Pulihkan -> verifikasi sukses -> pakai ulang ditolak
         barisV2.expires_at = expAsli
         const rVOk = await panggil(
           sim.authHandler,
@@ -718,14 +607,14 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         const atLama = rLogin.data.accessToken
         const rtLama = ambilRtCookie(rLogin.headers['set-cookie'])
 
-        // 4. Forgot password email tidak terdaftar vs terdaftar -> anti-enumerasi identik
+        // 4. Forgot password anti-enumerasi
         const rForgotTakAda = await panggil(
           sim.authHandler,
           { url: '/api/auth/forgot-password', body: { email: 'tidak.ada@gmail.com' } },
           'forgot-password',
         )
         assert.equal(rForgotTakAda.status, 200)
-        assert.equal(kotakMasuk.length, 2, 'Email tidak terdaftar tidak boleh mengirim email')
+        assert.equal(kotakMasuk.length, 2)
 
         const rForgotAda = await panggil(
           sim.authHandler,
@@ -735,10 +624,10 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         assert.equal(rForgotAda.status, 200)
         assert.equal(rForgotAda.data.message, rForgotTakAda.data.message)
         assert.equal(kotakMasuk.length, 3)
-        const tokenReset = ekstrakTokenDariTautan(kotakMasuk[2].textContent)
+        const tokenReset = kotakMasuk[2].token
         assert.equal(tokenReset.length, 64)
 
-        // 5. Reset password sukses -> ubah sandi, tolak reuse, cabut RT & AT lama sekaligus!
+        // 5. Reset password sukses -> tolak reuse -> cabut RT & AT lama
         const rResetOk = await panggil(
           sim.authHandler,
           {
@@ -749,7 +638,6 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         )
         assert.equal(rResetOk.status, 200)
 
-        // Token reset dipakai ulang -> 400 TOKEN_ALREADY_USED
         const rResetReuse = await panggil(
           sim.authHandler,
           {
@@ -761,7 +649,6 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         assert.equal(rResetReuse.status, 400)
         assert.equal(rResetReuse.data.code, 'TOKEN_ALREADY_USED')
 
-        // Sesi lama (RT & AT) langsung tertolak 401
         assert.equal(
           (await panggil(sim.authHandler, { url: '/api/auth/refresh', headers: { cookie: `warismu_rt=${rtLama}` } }, 'refresh')).status,
           401,
@@ -771,13 +658,12 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
           401,
         )
 
-        // Login dengan password baru berhasil
         assert.equal(
           (await panggil(sim.authHandler, { url: '/api/auth/login', body: { email: 'amina@gmail.com', password: 'PasswordBaru2026' } }, 'login')).status,
           200,
         )
 
-        // 6. Kegagalan provider pada forgot-password (HTTP 500) -> 503 (bukan sukses palsu) & token diinvalidasi!
+        // 6. Kegagalan provider pada forgot-password -> 503 & token diinvalidasi
         bersihkanMemoriRateLimit()
         globalThis.fetch = async () => new Response('Provider Down', { status: 500 })
         const rFailForgot = await panggil(
@@ -788,7 +674,7 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
         assert.equal(rFailForgot.status, 503)
         assert.equal(rFailForgot.data.code, 'EMAIL_SERVICE_UNAVAILABLE')
         const resetAktif = [...sim.authTokens.values()].filter((t) => t.purpose === 'password_reset' && !t.used_at)
-        assert.equal(resetAktif.length, 0, 'Token reset gagal kirim wajib langsung diinvalidasi')
+        assert.equal(resetAktif.length, 0)
       },
     )
   } finally {
@@ -798,7 +684,7 @@ test('E3-05, E3-06, E3-07: Siklus lengkap Auth + Real Mailer (verifikasi, resend
 })
 
 // ============================================================================
-// E3-08: Perlindungan Kebocoran Referrer, URL Token Scrubbing, & Timeout Halaman Email
+// E3-08: Perlindungan Referrer, URL Token Scrubbing, & Timeout Halaman Email
 // ============================================================================
 test('E3-08: Referrer-Policy no-referrer, token URL scrubbing, & timeout fetch terpasang di frontend dan Vercel', () => {
   const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8')
@@ -808,18 +694,18 @@ test('E3-08: Referrer-Policy no-referrer, token URL scrubbing, & timeout fetch t
   const loginPage = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/LoginPage.vue'), 'utf8')
   const registerPage = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/RegisterPage.vue'), 'utf8')
 
-  assert.ok(indexHtml.includes('name="referrer" content="no-referrer"'), 'index.html wajib meta referrer no-referrer')
+  assert.ok(indexHtml.includes('name="referrer" content="no-referrer"'))
   const headerReferrer = (vercelJson.headers || [])
     .flatMap((h) => h.headers || [])
     .find((h) => h.key === 'Referrer-Policy')
-  assert.equal(headerReferrer?.value, 'no-referrer', 'vercel.json wajib header Referrer-Policy: no-referrer')
+  assert.equal(headerReferrer?.value, 'no-referrer')
 
   const urlTokenLib = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/urlToken.js'), 'utf8')
-  assert.ok(verifyPage.includes('bersihkanTokenDariUrl'), 'VerifyEmailPage wajib hapus token dari URL hash')
-  assert.ok(verifyPage.includes('fetchJsonDenganTimeout'), 'VerifyEmailPage wajib memakai helper timeout fetch')
-  assert.ok(urlTokenLib.includes('new AbortController()'), 'urlToken.js wajib memakai AbortController untuk timeout')
-  assert.ok(resetPage.includes('bersihkanTokenDariUrl'), 'ResetPasswordPage wajib hapus token dari URL hash')
-  assert.ok(resetPage.includes('new AbortController()'), 'ResetPasswordPage wajib memiliki timeout fetch')
-  assert.ok(loginPage.includes('signal: kendali.signal'), 'LoginPage resend wajib memakai AbortController')
-  assert.ok(registerPage.includes('signal: kendali.signal'), 'RegisterPage resend wajib memakai AbortController')
+  assert.ok(verifyPage.includes('bersihkanTokenDariUrl'))
+  assert.ok(verifyPage.includes('fetchJsonDenganTimeout'))
+  assert.ok(urlTokenLib.includes('new AbortController()'))
+  assert.ok(resetPage.includes('bersihkanTokenDariUrl'))
+  assert.ok(resetPage.includes('new AbortController()'))
+  assert.ok(loginPage.includes('signal: kendali.signal'))
+  assert.ok(registerPage.includes('signal: kendali.signal'))
 })

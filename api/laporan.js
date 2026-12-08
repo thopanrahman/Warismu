@@ -90,17 +90,78 @@ export function buatHandlerLaporan(deps = {}) {
       }
       const alasan = alasanMentah || 'Jawaban AI dirasa kurang tepat'
 
-      if (body.consultationId !== undefined && body.consultationId !== null && body.consultationId !== '') {
-        if (typeof body.consultationId !== 'string' || !UUID_RE.test(body.consultationId)) {
-          return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'ID konsultasi tidak valid.' })
+      const consultationId =
+        body.consultationId !== undefined && body.consultationId !== null && body.consultationId !== ''
+          ? String(body.consultationId).trim()
+          : ''
+      if (consultationId && !UUID_RE.test(consultationId)) {
+        return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'ID konsultasi tidak valid.' })
+      }
+
+      const sessionId =
+        body.sessionId !== undefined && body.sessionId !== null && body.sessionId !== ''
+          ? String(body.sessionId).trim()
+          : ''
+      if (sessionId && !UUID_RE.test(sessionId)) {
+        return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'ID sesi konsultasi tidak valid.' })
+      }
+
+      let consultationIdValid = null
+      let alasanFinal = alasan
+
+      if (consultationId) {
+        const cekKonsultasi = await queryFn(
+          'SELECT id FROM consultations WHERE id = $1 AND user_id = $2 LIMIT 1',
+          [consultationId, pengguna.id],
+        )
+        if (!cekKonsultasi?.rows?.length) {
+          return res.status(404).json({
+            code: 'CONSULTATION_NOT_FOUND',
+            error: 'Data konsultasi tidak ditemukan atau bukan milik akun Anda.',
+          })
+        }
+        consultationIdValid = cekKonsultasi.rows[0].id
+      } else if (sessionId) {
+        const cekSesi = await queryFn(
+          'SELECT id FROM sessions WHERE id = $1 AND user_id = $2 LIMIT 1',
+          [sessionId, pengguna.id],
+        )
+        if (!cekSesi?.rows?.length) {
+          return res.status(404).json({
+            code: 'SESSION_NOT_FOUND',
+            error: 'Sesi konsultasi tidak ditemukan atau bukan milik akun Anda.',
+          })
+        }
+        // Tautkan ke baris consultations terbaru milik sesi tersebut bila tersedia
+        const cekKonsultasiSesi = await queryFn(
+          'SELECT id FROM consultations WHERE session_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 1',
+          [sessionId, pengguna.id],
+        )
+        if (cekKonsultasiSesi?.rows?.length) {
+          consultationIdValid = cekKonsultasiSesi.rows[0].id
+        } else {
+          // Catat referensi sesi secara aman tanpa melanggar FK consultations(id)
+          const tagSesi = `[sesi:${sessionId}] `
+          alasanFinal = `${tagSesi}${alasan}`.slice(0, MAKS_PANJANG_ALASAN_LAPORAN)
         }
       }
 
-      const q = await queryFn(
-        'INSERT INTO reports (user_id, reason) VALUES ($1, $2) RETURNING id, status',
-        [pengguna.id, alasan],
-      )
-      return res.status(201).json({ ok: true, laporan: q.rows[0] })
+      const q = consultationIdValid
+        ? await queryFn(
+            'INSERT INTO reports (user_id, consultation_id, reason) VALUES ($1, $2, $3) RETURNING id, consultation_id, status',
+            [pengguna.id, consultationIdValid, alasanFinal],
+          )
+        : await queryFn(
+            'INSERT INTO reports (user_id, reason) VALUES ($1, $2) RETURNING id, status',
+            [pengguna.id, alasanFinal],
+          )
+      return res.status(201).json({
+        ok: true,
+        laporan: {
+          ...q.rows[0],
+          ...(sessionId ? { sessionId } : {}),
+        },
+      })
     } catch (err) {
       if (err instanceof RateLimitUnavailableError || err?.code === 'RATE_LIMIT_UNAVAILABLE') {
         return res.status(503).json({

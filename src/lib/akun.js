@@ -27,6 +27,16 @@ export function ambilToken() {
   return accessTokenMemori
 }
 
+export function buatInisialNama(nama) {
+  const kata = String(nama || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (!kata.length) return '?'
+  if (kata.length === 1) return kata[0].charAt(0).toUpperCase()
+  return (kata[0].charAt(0) + kata[1].charAt(0)).toUpperCase()
+}
+
 export function ambilPengguna() {
   try {
     if (typeof localStorage === 'undefined') return null

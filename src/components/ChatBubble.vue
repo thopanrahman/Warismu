@@ -59,14 +59,56 @@ watch(
   { immediate: true },
 )
 
+const sudahDiketahui = computed(() => {
+  const d = props.bubble?.data_saat_ini || {}
+  const aw = d.ahli_waris || {}
+  const sk = d.sudah_diketahui || {}
+  return {
+    pasangan: sk.pasangan === true || Number(aw.istri) > 0 || Number(aw.suami) > 0,
+    anak:
+      sk.anak === true ||
+      Number(aw.anak_laki_laki) > 0 ||
+      Number(aw.anak_perempuan) > 0,
+    orangTua: sk.orang_tua === true || Number(aw.ayah) > 0 || Number(aw.ibu) > 0,
+    harta: sk.harta === true || Number(d.harta_total) > 0,
+  }
+})
+
+const ringkasanSudahDiketahui = computed(() => {
+  const d = props.bubble?.data_saat_ini || {}
+  const aw = d.ahli_waris || {}
+  const item = []
+  if (Number(aw.istri) > 0) item.push(`${Number(aw.istri)} istri`)
+  else if (Number(aw.suami) > 0) item.push('suami')
+  if (Number(aw.anak_laki_laki) > 0) item.push(`${Number(aw.anak_laki_laki)} anak laki-laki`)
+  if (Number(aw.anak_perempuan) > 0) item.push(`${Number(aw.anak_perempuan)} anak perempuan`)
+  if (Number(aw.ayah) > 0) item.push('ayah kandung')
+  if (Number(aw.ibu) > 0) item.push('ibu kandung')
+  if (Number(d.harta_total) > 0) {
+    const juta = Math.round(Number(d.harta_total) / 1_000_000)
+    item.push(juta >= 1 ? `harta Rp ${juta} juta` : `harta Rp ${Number(d.harta_total).toLocaleString('id-ID')}`)
+  }
+  return item
+})
+
 const tampilKartuPelengkap = computed(() => {
+  const adaYangBelumLengkap =
+    !sudahDiketahui.value.pasangan ||
+    !sudahDiketahui.value.anak ||
+    !sudahDiketahui.value.orangTua ||
+    !sudahDiketahui.value.harta
+
   return (
     props.bubble.peran === 'bot' &&
+    props.bubble.tampilkan_formulir === true &&
+    adaYangBelumLengkap &&
     !sedangStream.value &&
     !props.bubble.terputus &&
     !props.bubble.hasil &&
     !props.bubble.selesai &&
-    props.bubble.mode !== 'qna'
+    props.bubble.mode !== 'qna' &&
+    props.bubble.mode !== 'out_of_scope' &&
+    props.bubble.mode !== 'mock'
   )
 })
 
@@ -116,50 +158,58 @@ function pilihHartaCepat(juta) {
 const kalimatDataPelengkap = computed(() => {
   const bagian = []
 
-  // 1. Pasangan
-  if (formLanjutan.pasangan === 'istri') {
-    bagian.push(`meninggalkan ${formLanjutan.jumlahIstri} orang istri yang masih hidup`)
-  } else if (formLanjutan.pasangan === 'suami') {
-    bagian.push('meninggalkan suami yang masih hidup')
-  } else if (formLanjutan.pasangan === 'tidak_ada') {
-    bagian.push('tidak meninggalkan pasangan (suami/istri)')
-  }
-
-  // 2. Anak
-  if (formLanjutan.statusAnak === 'tidak_ada') {
-    bagian.push('tidak memiliki anak kandung')
-  } else if (formLanjutan.statusAnak === 'ada') {
-    const rincianAnak = []
-    if (formLanjutan.anakLaki > 0) rincianAnak.push(`${formLanjutan.anakLaki} anak laki-laki`)
-    if (formLanjutan.anakPerempuan > 0) rincianAnak.push(`${formLanjutan.anakPerempuan} anak perempuan`)
-    if (rincianAnak.length) {
-      bagian.push(`memiliki ${rincianAnak.join(' dan ')}`)
+  // 1. Pasangan (hanya kirim jika belum diketahui sebelumnya)
+  if (!sudahDiketahui.value.pasangan) {
+    if (formLanjutan.pasangan === 'istri') {
+      bagian.push(`meninggalkan ${formLanjutan.jumlahIstri} orang istri yang masih hidup`)
+    } else if (formLanjutan.pasangan === 'suami') {
+      bagian.push('meninggalkan suami yang masih hidup')
+    } else if (formLanjutan.pasangan === 'tidak_ada') {
+      bagian.push('tidak meninggalkan pasangan (suami/istri)')
     }
   }
 
-  // 3. Orang tua
-  if (formLanjutan.orangTua === 'keduanya') {
-    bagian.push('ayah dan ibu kandung masih hidup')
-  } else if (formLanjutan.orangTua === 'ibu') {
-    bagian.push('ibu kandung masih hidup (ayah sudah wafat)')
-  } else if (formLanjutan.orangTua === 'ayah') {
-    bagian.push('ayah kandung masih hidup (ibu sudah wafat)')
-  } else if (formLanjutan.orangTua === 'tidak_ada') {
-    bagian.push('ayah dan ibu kandung keduanya sudah wafat')
+  // 2. Anak (hanya kirim jika belum diketahui sebelumnya)
+  if (!sudahDiketahui.value.anak) {
+    if (formLanjutan.statusAnak === 'tidak_ada') {
+      bagian.push('tidak memiliki anak kandung')
+    } else if (formLanjutan.statusAnak === 'ada') {
+      const rincianAnak = []
+      if (formLanjutan.anakLaki > 0) rincianAnak.push(`${formLanjutan.anakLaki} anak laki-laki`)
+      if (formLanjutan.anakPerempuan > 0) rincianAnak.push(`${formLanjutan.anakPerempuan} anak perempuan`)
+      if (rincianAnak.length) {
+        bagian.push(`memiliki ${rincianAnak.join(' dan ')}`)
+      }
+    }
   }
 
-  // 4. Harta & Hutang
-  const angkaHarta = Number(String(formLanjutan.hartaJuta).replace(/[^\d.]/g, ''))
-  if (Number.isFinite(angkaHarta) && angkaHarta > 0) {
-    if (formLanjutan.statusHutang === 'ada') {
-      const angkaHutang = Number(String(formLanjutan.nominalHutangJuta).replace(/[^\d.]/g, '')) || 0
-      if (angkaHutang > 0) {
-        bagian.push(`total harta ${angkaHarta} juta rupiah dengan hutang/wasiat ${angkaHutang} juta rupiah`)
+  // 3. Orang tua (hanya kirim jika belum diketahui sebelumnya)
+  if (!sudahDiketahui.value.orangTua) {
+    if (formLanjutan.orangTua === 'keduanya') {
+      bagian.push('ayah dan ibu kandung masih hidup')
+    } else if (formLanjutan.orangTua === 'ibu') {
+      bagian.push('ibu kandung masih hidup (ayah sudah wafat)')
+    } else if (formLanjutan.orangTua === 'ayah') {
+      bagian.push('ayah kandung masih hidup (ibu sudah wafat)')
+    } else if (formLanjutan.orangTua === 'tidak_ada') {
+      bagian.push('ayah dan ibu kandung keduanya sudah wafat')
+    }
+  }
+
+  // 4. Harta & Hutang (hanya kirim jika belum diketahui sebelumnya)
+  if (!sudahDiketahui.value.harta) {
+    const angkaHarta = Number(String(formLanjutan.hartaJuta).replace(/[^\d.]/g, ''))
+    if (Number.isFinite(angkaHarta) && angkaHarta > 0) {
+      if (formLanjutan.statusHutang === 'ada') {
+        const angkaHutang = Number(String(formLanjutan.nominalHutangJuta).replace(/[^\d.]/g, '')) || 0
+        if (angkaHutang > 0) {
+          bagian.push(`total harta ${angkaHarta} juta rupiah dengan hutang/wasiat ${angkaHutang} juta rupiah`)
+        } else {
+          bagian.push(`total harta ${angkaHarta} juta rupiah`)
+        }
       } else {
-        bagian.push(`total harta ${angkaHarta} juta rupiah`)
+        bagian.push(`total harta bersih ${angkaHarta} juta rupiah tanpa hutang dan tanpa wasiat`)
       }
-    } else {
-      bagian.push(`total harta bersih ${angkaHarta} juta rupiah tanpa hutang dan tanpa wasiat`)
     }
   }
 
@@ -276,19 +326,30 @@ onUnmounted(() => clearTimeout(timerSalin))
         ></span>
       </p>
 
-      <!-- KARTU INTERAKTIF PERTANYAAN LANJUTAN (MELENGKAPI DATA KELUARGA & HARTA) -->
-      <div v-if="tampilKartuPelengkap" class="pt-2 space-y-3">
+      <!-- KARTU INTERAKTIF PERTANYAAN LANJUTAN (HANYA MUNCUL SAAT USER MEMINTA SIMULASI & HANYA UNTUK DATA YANG BELUM LENGKAP) -->
+      <div v-if="tampilKartuPelengkap" data-testid="chat-form-pelengkap" class="pt-2 space-y-3">
+        <div
+          v-if="ringkasanSudahDiketahui.length"
+          data-testid="chat-data-tercatat"
+          class="p-3 rounded-xl bg-forest-50/80 border border-forest-900/15 text-xs text-forest-900"
+        >
+          <span class="font-bold">Sudah tercatat dari percakapan: </span>
+          <span>{{ ringkasanSudahDiketahui.join(', ') }}</span>
+        </div>
+
         <div class="flex items-center justify-between">
           <p class="text-xs font-bold text-forest-900 flex items-center gap-1.5">
-            <i class="fa-solid fa-hand-pointer text-forest-700"></i>
-            <span>Pilih data singkat di bawah ini supaya bisa langsung dihitung:</span>
+            <i class="fa-solid fa-hand-pointer text-forest-700" aria-hidden="true"></i>
+            <span>Lengkapi data yang belum tersedia agar pembagian bisa langsung dihitung:</span>
           </p>
         </div>
 
-        <!-- Grid 2x2 Kartu Gaya Gambar 1 -->
+        <!-- Grid Kartu Pelengkap (hanya menampilkan bagian yang belum diketahui) -->
         <div class="grid sm:grid-cols-2 gap-3 text-left">
           <!-- Kartu 1: Status Pasangan (Istri / Suami) -->
           <div
+            v-if="!sudahDiketahui.pasangan"
+            data-testid="form-card-pasangan"
             class="p-4 rounded-xl border transition-all duration-200 shadow-subtle"
             :class="
               formLanjutan.pasangan
@@ -297,7 +358,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             "
           >
             <div class="flex items-center justify-between">
-              <p class="font-bold text-xs text-forest-900">1. Status Pasangan (Istri / Suami)</p>
+              <p class="font-bold text-xs text-forest-900">Status Pasangan (Istri / Suami)</p>
               <i
                 class="fa-solid text-xs transition-opacity"
                 :class="
@@ -378,6 +439,8 @@ onUnmounted(() => clearTimeout(timerSalin))
 
           <!-- Kartu 2: Jumlah Anak Kandung (Laki-laki & Perempuan) -->
           <div
+            v-if="!sudahDiketahui.anak"
+            data-testid="form-card-anak"
             class="p-4 rounded-xl border transition-all duration-200 shadow-subtle"
             :class="
               formLanjutan.statusAnak
@@ -386,7 +449,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             "
           >
             <div class="flex items-center justify-between">
-              <p class="font-bold text-xs text-forest-900">2. Anak Kandung (Laki-laki & Perempuan)</p>
+              <p class="font-bold text-xs text-forest-900">Anak Kandung (Laki-laki & Perempuan)</p>
               <i
                 class="fa-solid text-xs transition-opacity"
                 :class="
@@ -461,6 +524,8 @@ onUnmounted(() => clearTimeout(timerSalin))
 
           <!-- Kartu 3: Orang Tua Kandung (Ayah & Ibu) -->
           <div
+            v-if="!sudahDiketahui.orangTua"
+            data-testid="form-card-orang-tua"
             class="p-4 rounded-xl border transition-all duration-200 shadow-subtle"
             :class="
               formLanjutan.orangTua
@@ -469,7 +534,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             "
           >
             <div class="flex items-center justify-between">
-              <p class="font-bold text-xs text-forest-900">3. Orang Tua Pewaris (Ayah & Ibu)</p>
+              <p class="font-bold text-xs text-forest-900">Orang Tua Pewaris (Ayah & Ibu)</p>
               <i
                 class="fa-solid text-xs transition-opacity"
                 :class="
@@ -536,6 +601,8 @@ onUnmounted(() => clearTimeout(timerSalin))
 
           <!-- Kartu 4: Total Harta & Hutang / Wasiat -->
           <div
+            v-if="!sudahDiketahui.harta"
+            data-testid="form-card-harta"
             class="p-4 rounded-xl border transition-all duration-200 shadow-subtle"
             :class="
               formLanjutan.hartaJuta
@@ -544,7 +611,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             "
           >
             <div class="flex items-center justify-between">
-              <p class="font-bold text-xs text-forest-900">4. Total Harta & Kewajiban</p>
+              <p class="font-bold text-xs text-forest-900">Total Harta & Kewajiban</p>
               <i
                 class="fa-solid text-xs transition-opacity"
                 :class="

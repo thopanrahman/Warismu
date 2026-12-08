@@ -58,11 +58,10 @@ test('M07-02: ChatPage.vue memiliki tepat 1 elemen <h1> pada header chat yang se
   assert.ok(h1.includes('font-display'), '<h1> wajib mempertahankan kelas font-display')
   assert.ok(h1.includes('text-sm sm:text-base'), '<h1> wajib mempertahankan ukuran teks visual header chat')
 
-  // Pastikan <h1> muncul sebelum blok empty-state <h2> (hierarki h1 -> h2 -> h3 valid)
+  // Pastikan <h1> muncul sebelum <h2> (hierarki h1 -> h2 valid tanpa lompatan heading)
   const posH1 = templateChat.indexOf('<h1')
   const posH2 = templateChat.indexOf('<h2')
-  const posH3 = templateChat.indexOf('<h3')
-  assert.ok(posH1 >= 0 && posH2 > posH1 && posH3 > posH2, 'Urutan heading ChatPage.vue wajib h1 -> h2 -> h3')
+  assert.ok(posH1 >= 0 && posH2 > posH1, 'Urutan heading ChatPage.vue wajib h1 -> h2')
 
   // Verifikasi konsistensi keberadaan <h1> di halaman rute utama lainnya
   for (const rel of [

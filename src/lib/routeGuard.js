@@ -4,8 +4,13 @@ import { ambilPengguna } from './akun.js'
 
 export function ruteRedirectAman(jalur, bawaan = '/chat') {
   const kandidat = String(jalur || '').trim()
-  // Hanya izinkan path relatif internal (dimulai '/' tunggal, bukan '//' atau URL eksternal)
-  if (kandidat.startsWith('/') && !kandidat.startsWith('//')) {
+  // Hanya izinkan path relatif internal (dimulai '/' tunggal, bukan '//', '/\', atau mengandung backslash/newline)
+  if (
+    kandidat.startsWith('/') &&
+    !kandidat.startsWith('//') &&
+    !kandidat.startsWith('/\\') &&
+    !/[\r\n\\]/.test(kandidat)
+  ) {
     return kandidat
   }
   return bawaan

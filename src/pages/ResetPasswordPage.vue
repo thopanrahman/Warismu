@@ -22,7 +22,7 @@ const sibuk = ref(false)
 const berhasil = ref(false)
 let timerRedirect = null
 
-const BATAS_WAKTU_API = 10_000
+const BATAS_WAKTU_API = 20_000
 const PESAN_KONEKSI = 'Gagal terhubung ke server. Coba lagi nanti.'
 const SANDI_KUAT = /^(?=.*[A-Za-z])(?=.*\d).{8,72}$/
 

@@ -57,27 +57,20 @@ const artikelSisa = computed(() => artikelTersaring.value.slice(1))
 
       <!-- Lead Article Feature (Bila ada) -->
       <div v-if="artikelUtama && kategoriAktif === 'Semua'" class="mb-14">
-        <div class="group bg-white rounded-3xl border border-forest-900/10 overflow-hidden shadow-card hover:shadow-card-hover transition-all duration-300 grid md:grid-cols-12 items-center">
-          <div class="md:col-span-6 relative aspect-[16/11] md:aspect-auto md:h-full bg-forest-100 overflow-hidden">
+        <div class="group bg-white rounded-3xl border border-forest-900/10 overflow-hidden shadow-card hover:shadow-card-hover transition-all duration-300 grid md:grid-cols-12 items-stretch">
+          <div class="md:col-span-5 relative aspect-[16/10] md:aspect-auto md:h-[310px] lg:h-[340px] bg-forest-100 overflow-hidden">
             <img
               :src="artikelUtama.gambarCover"
               :alt="artikelUtama.judul"
-              class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+              class="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
             />
             <span class="absolute top-4 left-4 text-xs font-extrabold uppercase tracking-wider bg-forest-900/90 backdrop-blur-sm text-white px-3.5 py-1.5 rounded-full">
               Artikel Pilihan • {{ artikelUtama.kategori }}
             </span>
           </div>
-          <div class="md:col-span-6 p-8 sm:p-10 lg:p-12 flex flex-col justify-between">
+          <div class="md:col-span-7 p-6 sm:p-8 lg:p-10 flex flex-col justify-center">
             <div>
-              <div class="flex items-center gap-3 text-xs text-ink-500 font-medium mb-3">
-                <span>{{ artikelUtama.tanggal }}</span>
-                <span>•</span>
-                <span>{{ artikelUtama.estimasi }}</span>
-                <span>•</span>
-                <span>{{ artikelUtama.penulis }}</span>
-              </div>
-              <h2 class="font-display font-bold text-2xl sm:text-3xl text-forest-950 group-hover:text-forest-800 transition-colors leading-tight mb-4">
+              <h2 class="font-display font-bold text-2xl sm:text-3xl text-forest-950 group-hover:text-forest-800 transition-colors leading-tight mb-3.5">
                 {{ artikelUtama.judul }}
               </h2>
               <p class="text-ink-600 text-sm leading-relaxed mb-6">

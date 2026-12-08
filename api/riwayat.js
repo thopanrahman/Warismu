@@ -68,7 +68,11 @@ function bersihkanPesan(masukan) {
           .slice(0, 5)
       : [],
     selesai: p?.selesai === true,
-    mode: typeof p?.mode === 'string' && ['qna', 'hybrid', 'mock'].includes(p.mode) ? p.mode : null,
+    mode:
+      typeof p?.mode === 'string' &&
+      ['qna', 'hybrid', 'mock', 'out_of_scope', 'klarifikasi', 'simulasi_form'].includes(p.mode)
+        ? p.mode
+        : null,
     hasil: bersihkanHasil(p?.hasil),
     sumber: p?.sumber ? teks(p.sumber, 400) : null,
     disclaimer: p?.disclaimer ? teks(p.disclaimer, 800) : null,

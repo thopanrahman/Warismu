@@ -11,7 +11,7 @@ const pesanSukses = ref('')
 const cooldownDetik = ref(0)
 let timerCooldown = null
 
-const BATAS_WAKTU_API = 10_000
+const BATAS_WAKTU_API = 20_000
 const PESAN_KONEKSI = 'Gagal terhubung ke server. Coba lagi nanti.'
 
 function mulaiCooldown(detik = 60) {

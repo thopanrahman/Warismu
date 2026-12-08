@@ -32,7 +32,7 @@ const infoDariQuery = computed(() => {
   return ''
 })
 
-const BATAS_WAKTU_API = 10_000
+const BATAS_WAKTU_API = 20_000
 const PESAN_KONEKSI = 'Gagal terhubung ke server. Coba lagi nanti.'
 
 function mulaiCooldown(detik = 60) {

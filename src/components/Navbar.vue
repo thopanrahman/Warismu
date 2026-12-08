@@ -40,8 +40,8 @@ function aktif(path) {
 
 const tautan = [
   { path: '/', label: 'Beranda' },
-  { path: '/kalkulator', label: 'Kalkulator Waris' },
-  { path: '/chat', label: 'Tanya AI' },
+  { path: '/kalkulator', label: 'Kalkulator Faraid' },
+  { path: '/chat', label: 'Konsultasi AI' },
   { path: '/panduan', label: 'Panduan' },
   { path: '/tentang', label: 'Tentang' },
   { path: '/kontak', label: 'Kontak' },
