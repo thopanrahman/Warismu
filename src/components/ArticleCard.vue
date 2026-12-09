@@ -25,11 +25,6 @@ defineProps({
       </span>
     </div>
     <div class="p-6 flex flex-col flex-1">
-      <div class="flex items-center gap-3 text-xs text-ink-500 font-medium mb-2.5">
-        <span><i class="fa-regular fa-calendar mr-1"></i>{{ artikel.tanggal }}</span>
-        <span>•</span>
-        <span><i class="fa-regular fa-clock mr-1"></i>{{ artikel.estimasi }}</span>
-      </div>
       <h3 class="font-display font-bold text-lg text-ink-900 leading-snug mb-2 group-hover:text-forest-800 transition-colors">
         {{ artikel.judul }}
       </h3>

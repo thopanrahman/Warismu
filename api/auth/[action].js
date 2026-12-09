@@ -22,12 +22,20 @@ import {
   ipDariPermintaan,
   konfigurasiKurang,
   normalisasiEmail,
+  penggunaDariPermintaan,
+  ttlAccessDetik,
+  ttlRefreshDetik,
   userAgentDariPermintaan,
   validasiEmail,
   validasiPassword,
 } from '../../lib/auth.js'
 import { ambilCookie, buatCookieRefresh, hapusCookieRefresh } from '../../lib/cookies.js'
-import { catatKegagalan, cekRateLimit, resetRateLimit } from '../../lib/rateLimit.js'
+import {
+  catatKegagalan,
+  cekRateLimit,
+  RateLimitUnavailableError,
+  resetRateLimit,
+} from '../../lib/rateLimit.js'
 import {
   apakahProviderEmailSiap,
   kirimEmailResetPassword,
@@ -37,8 +45,6 @@ import {
 } from '../../lib/mailer.js'
 
 const TOKEN_HEX_RE = /^[a-f0-9]{64}$/i
-const TTL_REFRESH_HARI = Number(process.env.REFRESH_TOKEN_TTL_DAYS) || 7
-const TTL_REFRESH_DETIK = TTL_REFRESH_HARI * 24 * 3600
 
 function ekstrakAksi(req, aksiBawaan = '') {
   if (aksiBawaan) return aksiBawaan
@@ -90,7 +96,9 @@ export function buatHandlerAuth(deps = {}) {
   const mailerReset = deps.kirimEmailResetPassword || kirimEmailResetPassword
   const cekEmailSiap =
     deps.apakahProviderEmailSiap ||
-    (deps.kirimEmailResetPassword ? () => true : apakahProviderEmailSiap)
+    (deps.kirimEmailResetPassword || deps.kirimEmailVerifikasi
+      ? () => true
+      : (req) => apakahProviderEmailSiap(req))
   const cekKonfig = deps.konfigurasiKurang || konfigurasiKurang
 
   // -------------------------------------------------------------------------
@@ -134,16 +142,16 @@ export function buatHandlerAuth(deps = {}) {
         error: 'Password minimal 8 karakter (maksimal 72), wajib kombinasi huruf dan angka.',
       })
     }
-    // Jika confirmPassword dikirim oleh klien, wajib cocok dengan password
-    if (confirmPassword !== undefined && String(confirmPassword) !== sandi) {
+    // Konfirmasi password wajib dikirim dan cocok persis (konsisten dengan frontend & spesifikasi API)
+    if (typeof confirmPassword !== 'string' || confirmPassword !== sandi) {
       return res.status(400).json({
         code: 'VALIDATION_ERROR',
-        error: 'Konfirmasi password tidak cocok dengan password.',
+        error: 'Konfirmasi password wajib diisi dan harus cocok dengan password.',
       })
     }
 
     const ada = await queryFn(
-      'SELECT id, status, email_verified_at FROM users WHERE email = $1',
+      'SELECT id, status, email_verified_at FROM users WHERE lower(email) = $1',
       [surel],
     )
     if (ada.rowCount > 0) {
@@ -164,17 +172,45 @@ export function buatHandlerAuth(deps = {}) {
     }
 
     const hashSandi = await bcrypt.hash(sandi, 10)
+    const rawToken = buatTokenAcak(32)
+    const tokenHash = hashToken(rawToken)
+    const expiresAt = new Date(Date.now() + ttlVerifikasiJam() * 3600 * 1000).toISOString()
+
+    // Buat akun & token verifikasi secara ATOMIK dalam satu transaksi database (M-04)
+    // agar tidak pernah tercipta akun parsial tanpa token verifikasi.
     let userBaru
     try {
-      const q = await queryFn(
-        `INSERT INTO users (nama, email, password_hash, status, email_verified_at)
-         VALUES ($1, $2, $3, 'pending_verification', NULL)
-         RETURNING id, nama, email, status, created_at`,
-        [namaBersih, surel, hashSandi],
-      )
-      userBaru = q.rows[0]
+      userBaru = await withTransaction(async (txQuery) => {
+        const q = await txQuery(
+          `INSERT INTO users (nama, email, password_hash, status, email_verified_at)
+           VALUES ($1, $2, $3, 'pending_verification', NULL)
+           RETURNING id, nama, email, status, created_at`,
+          [namaBersih, surel, hashSandi],
+        )
+        const dibuat = q.rows[0]
+
+        await txQuery(
+          `INSERT INTO auth_tokens (user_id, purpose, token_hash, expires_at, created_ip)
+           VALUES ($1, 'email_verification', $2, $3, $4)`,
+          [dibuat.id, tokenHash, expiresAt, ip],
+        )
+        return dibuat
+      })
     } catch (err) {
       if (err?.code === '23505') {
+        const cekUlang = await queryFn(
+          'SELECT id, status, email_verified_at FROM users WHERE lower(email) = $1',
+          [surel],
+        ).catch(() => ({ rowCount: 0, rows: [] }))
+        const existing = cekUlang.rows?.[0]
+        if (existing && !existing.email_verified_at && existing.status !== 'active') {
+          return res.status(409).json({
+            code: 'EMAIL_NOT_VERIFIED',
+            email: surel,
+            error:
+              'Email ini sudah terdaftar namun belum diverifikasi. Silakan periksa kotak masuk email Anda atau kirim ulang email verifikasi.',
+          })
+        }
         return res.status(409).json({
           code: 'EMAIL_TAKEN',
           error: 'Email sudah terdaftar, silakan masuk ke akun Anda.',
@@ -183,22 +219,22 @@ export function buatHandlerAuth(deps = {}) {
       throw err
     }
 
-    const rawToken = buatTokenAcak(32)
-    const tokenHash = hashToken(rawToken)
-    const expiresAt = new Date(Date.now() + ttlVerifikasiJam() * 3600 * 1000).toISOString()
-
-    await queryFn(
-      `INSERT INTO auth_tokens (user_id, purpose, token_hash, expires_at, created_ip)
-       VALUES ($1, 'email_verification', $2, $3, $4)`,
-      [userBaru.id, tokenHash, expiresAt, ip],
-    )
-
     const hasilEmail = await mailerVerifikasi({
       email: userBaru.email,
       nama: userBaru.nama,
       token: rawToken,
       req,
     })
+
+    if (!hasilEmail.ok) {
+      // Invalidasi token verifikasi yang tidak terkirim agar tidak menggantung aktif di database
+      await queryFn(
+        `UPDATE auth_tokens
+         SET used_at = now()
+         WHERE token_hash = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
+        [tokenHash],
+      ).catch(() => {})
+    }
 
     return res.status(201).json({
       ok: true,
@@ -238,49 +274,108 @@ export function buatHandlerAuth(deps = {}) {
     }
 
     const tokenHash = hashToken(rawToken)
-    const q = await queryFn(
-      `SELECT id, user_id, expires_at, used_at
-       FROM auth_tokens
-       WHERE token_hash = $1 AND purpose = 'email_verification'`,
-      [tokenHash],
-    )
+    let hasilTx
+    try {
+      hasilTx = await withTransaction(async (txQuery) => {
+        // Kunci baris token secara eksklusif agar 2 permintaan paralel diserialisasi
+        const q = await txQuery(
+          `SELECT id, user_id, expires_at, used_at
+           FROM auth_tokens
+           WHERE token_hash = $1 AND purpose = 'email_verification'
+           FOR UPDATE`,
+          [tokenHash],
+        )
 
-    if (!q.rowCount) {
-      return res.status(400).json({
-        code: 'INVALID_TOKEN',
-        error: 'Tautan verifikasi tidak ditemukan atau tidak valid.',
+        if (!q.rowCount) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'INVALID_TOKEN',
+            error: 'Tautan verifikasi tidak ditemukan atau tidak valid.',
+          }
+        }
+
+        const baris = q.rows[0]
+        if (baris.used_at) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'TOKEN_ALREADY_USED',
+            error: 'Tautan verifikasi ini sudah pernah digunakan. Silakan langsung masuk ke akun Anda.',
+          }
+        }
+
+        if (new Date(baris.expires_at).getTime() < Date.now()) {
+          return {
+            ok: false,
+            status: 410,
+            code: 'TOKEN_EXPIRED',
+            error: `Tautan verifikasi telah kedaluwarsa (lebih dari ${ttlVerifikasiJam()} jam). Silakan minta tautan verifikasi baru.`,
+          }
+        }
+
+        // Klaim token secara kondisional & atomik (hanya 1 permintaan yang boleh berhasil)
+        const klaim = await txQuery(
+          `UPDATE auth_tokens
+           SET used_at = now()
+           WHERE id = $1 AND purpose = 'email_verification' AND used_at IS NULL
+           RETURNING id`,
+          [baris.id],
+        )
+        if (!klaim.rowCount) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'TOKEN_ALREADY_USED',
+            error: 'Tautan verifikasi ini sudah pernah digunakan. Silakan langsung masuk ke akun Anda.',
+          }
+        }
+
+        // Invalidasi token verifikasi lain milik user ini yang masih aktif
+        await txQuery(
+          `UPDATE auth_tokens
+           SET used_at = now()
+           WHERE user_id = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
+          [baris.user_id],
+        )
+
+        // Aktifkan akun hanya bila tidak sedang dinonaktifkan (suspended)
+        const aktifkan = await txQuery(
+          `UPDATE users
+           SET status = 'active',
+               email_verified_at = COALESCE(email_verified_at, now()),
+               updated_at = now()
+           WHERE id = $1 AND status <> 'suspended'
+           RETURNING id`,
+          [baris.user_id],
+        )
+        if (!aktifkan.rowCount) {
+          const err = new Error('ACCOUNT_SUSPENDED')
+          err.authResponse = {
+            status: 403,
+            body: {
+              code: 'ACCOUNT_SUSPENDED',
+              error: 'Akun ini sedang dinonaktifkan sehingga tidak dapat diverifikasi.',
+            },
+          }
+          throw err
+        }
+
+        return { ok: true }
       })
+    } catch (err) {
+      if (err?.authResponse) {
+        return res.status(err.authResponse.status).json(err.authResponse.body)
+      }
+      throw err
     }
 
-    const baris = q.rows[0]
-    if (baris.used_at) {
-      return res.status(400).json({
-        code: 'TOKEN_ALREADY_USED',
-        error: 'Tautan verifikasi ini sudah pernah digunakan. Silakan langsung masuk ke akun Anda.',
+    if (!hasilTx.ok) {
+      return res.status(hasilTx.status).json({
+        code: hasilTx.code,
+        error: hasilTx.error,
       })
     }
-
-    if (new Date(baris.expires_at).getTime() < Date.now()) {
-      return res.status(410).json({
-        code: 'TOKEN_EXPIRED',
-        error: 'Tautan verifikasi telah kedaluwarsa (lebih dari 24 jam). Silakan minta tautan verifikasi baru.',
-      })
-    }
-
-    await queryFn(
-      `UPDATE auth_tokens
-       SET used_at = now()
-       WHERE user_id = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
-      [baris.user_id],
-    )
-    await queryFn(
-      `UPDATE users
-       SET status = 'active',
-           email_verified_at = COALESCE(email_verified_at, now()),
-           updated_at = now()
-       WHERE id = $1`,
-      [baris.user_id],
-    )
 
     return res.status(200).json({
       ok: true,
@@ -327,7 +422,7 @@ export function buatHandlerAuth(deps = {}) {
       })
     }
 
-    if (!cekEmailSiap()) {
+    if (!cekEmailSiap(req)) {
       console.error('[Auth API /resend-verification] Provider email belum dikonfigurasi.')
       return res.status(503).json({
         code: 'EMAIL_SERVICE_UNAVAILABLE',
@@ -336,7 +431,7 @@ export function buatHandlerAuth(deps = {}) {
     }
 
     const q = await queryFn(
-      'SELECT id, nama, email, status, email_verified_at FROM users WHERE email = $1',
+      'SELECT id, nama, email, status, email_verified_at FROM users WHERE lower(email) = $1',
       [surel],
     )
 
@@ -348,36 +443,61 @@ export function buatHandlerAuth(deps = {}) {
     }
 
     const user = q.rows[0]
-    if (user.email_verified_at) {
+    // Tolak secara senyap (anti-enumerasi) jika akun sudah terverifikasi, sudah aktif, atau dinonaktifkan
+    if (user.email_verified_at || user.status === 'active' || user.status === 'suspended') {
       return res.status(200).json({ ok: true, cooldownSeconds: 60, message: pesanGenerik })
     }
-
-    // Batalkan semua token verifikasi lama milik user
-    await queryFn(
-      `UPDATE auth_tokens
-       SET used_at = now()
-       WHERE user_id = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
-      [user.id],
-    )
 
     const rawToken = buatTokenAcak(32)
     const tokenHash = hashToken(rawToken)
     const expiresAt = new Date(Date.now() + ttlVerifikasiJam() * 3600 * 1000).toISOString()
 
-    await queryFn(
-      `INSERT INTO auth_tokens (user_id, purpose, token_hash, expires_at, created_ip)
-       VALUES ($1, 'email_verification', $2, $3, $4)`,
-      [user.id, tokenHash, expiresAt, ip],
-    )
+    // Batalkan token verifikasi lama & sisipkan token baru secara ATOMIK (M-04)
+    const layakKirim = await withTransaction(async (txQuery) => {
+      const cekUser = await txQuery(
+        'SELECT id, status, email_verified_at FROM users WHERE id = $1 FOR UPDATE',
+        [user.id],
+      )
+      const terkini = cekUser.rows?.[0]
+      if (!terkini || terkini.email_verified_at || terkini.status === 'active' || terkini.status === 'suspended') {
+        return false
+      }
+
+      await txQuery(
+        `UPDATE auth_tokens
+         SET used_at = now()
+         WHERE user_id = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
+        [user.id],
+      )
+
+      await txQuery(
+        `INSERT INTO auth_tokens (user_id, purpose, token_hash, expires_at, created_ip)
+         VALUES ($1, 'email_verification', $2, $3, $4)`,
+        [user.id, tokenHash, expiresAt, ip],
+      )
+      return true
+    })
+
+    if (!layakKirim) {
+      return res.status(200).json({ ok: true, cooldownSeconds: 60, message: pesanGenerik })
+    }
 
     const hasilEmail = await mailerVerifikasi({
-      email: user.email,
+      email: normalisasiEmail(user.email) || surel,
       nama: user.nama,
       token: rawToken,
       req,
     })
 
     if (!hasilEmail.ok) {
+      // Invalidasi token verifikasi yang gagal dikirim agar tidak menggantung aktif di database
+      await queryFn(
+        `UPDATE auth_tokens
+         SET used_at = now()
+         WHERE token_hash = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
+        [tokenHash],
+      ).catch(() => {})
+
       return res.status(503).json({
         code: 'EMAIL_SERVICE_UNAVAILABLE',
         error: 'Layanan pengiriman email sedang mengalami gangguan. Silakan coba lagi beberapa saat lagi.',
@@ -406,30 +526,49 @@ export function buatHandlerAuth(deps = {}) {
     }
 
     const ip = ipDariPermintaan(req)
+    // Proteksi brute-force login 3 lapis (M-02):
+    //   1. IP + Email (maks 5 gagal / 15 menit)   — FR-26
+    //   2. IP global  (maks 20 gagal / 15 menit)  — anti password spraying lintas email
+    //   3. Email global (maks 15 gagal / 15 menit)— anti distributed credential stuffing
     const kunciLimit = `login:${ip}:${surel}`
-    const statusLimit = await cekRateLimit(
-      kunciLimit,
-      { maks: 5, jendelaDetik: 900, langsungTambah: false },
-      queryFn,
-    )
-    if (!statusLimit.boleh) {
+    const kunciLimitIp = `login:ip:${ip}`
+    const kunciLimitEmail = `login:email:${surel}`
+
+    const [statusLimit, statusLimitIp, statusLimitEmail] = await Promise.all([
+      cekRateLimit(kunciLimit, { maks: 5, jendelaDetik: 900, langsungTambah: false }, queryFn),
+      cekRateLimit(kunciLimitIp, { maks: 20, jendelaDetik: 900, langsungTambah: false }, queryFn),
+      cekRateLimit(kunciLimitEmail, { maks: 15, jendelaDetik: 900, langsungTambah: false }, queryFn),
+    ])
+
+    if (!statusLimit.boleh || !statusLimitIp.boleh || !statusLimitEmail.boleh) {
+      const retryAfterSeconds = Math.max(
+        statusLimit.boleh ? 0 : statusLimit.retryAfterSeconds || 0,
+        statusLimitIp.boleh ? 0 : statusLimitIp.retryAfterSeconds || 0,
+        statusLimitEmail.boleh ? 0 : statusLimitEmail.retryAfterSeconds || 0,
+      )
       return res.status(429).json({
         code: 'RATE_LIMITED',
         error:
-          'Terlalu banyak percobaan login yang gagal (maksimal 5 kali per 15 menit). Silakan coba lagi nanti.',
-        retryAfterSeconds: statusLimit.retryAfterSeconds,
+          'Terlalu banyak percobaan login yang gagal. Silakan tunggu beberapa saat sebelum mencoba lagi.',
+        retryAfterSeconds: Math.max(1, retryAfterSeconds),
       })
     }
 
+    const catatGagalLogin = async () => {
+      await catatKegagalan(kunciLimit, { maks: 5, jendelaDetik: 900 }, queryFn)
+      await catatKegagalan(kunciLimitIp, { maks: 20, jendelaDetik: 900 }, queryFn)
+      await catatKegagalan(kunciLimitEmail, { maks: 15, jendelaDetik: 900 }, queryFn)
+    }
+
     const q = await queryFn(
-      'SELECT id, nama, email, password_hash, status, email_verified_at FROM users WHERE email = $1',
+      'SELECT id, nama, email, password_hash, status, email_verified_at FROM users WHERE lower(email) = $1',
       [surel],
     )
 
     if (!q.rowCount) {
       // Jalankan dummy bcrypt agar waktu respons identik dengan email terdaftar
       await bcrypt.compare(sandi.slice(0, 72), DUMMY_BCRYPT_HASH)
-      await catatKegagalan(kunciLimit, { maks: 5, jendelaDetik: 900 }, queryFn)
+      await catatGagalLogin()
       return res.status(401).json({
         code: 'INVALID_CREDENTIALS',
         error: 'Email atau password salah',
@@ -439,12 +578,14 @@ export function buatHandlerAuth(deps = {}) {
     const user = q.rows[0]
     const cocok = await bcrypt.compare(sandi.slice(0, 72), user.password_hash)
     if (!cocok) {
-      await catatKegagalan(kunciLimit, { maks: 5, jendelaDetik: 900 }, queryFn)
+      await catatGagalLogin()
       return res.status(401).json({
         code: 'INVALID_CREDENTIALS',
         error: 'Email atau password salah',
       })
     }
+
+    const emailPengguna = normalisasiEmail(user.email) || surel
 
     // Cek apakah akun belum diverifikasi
     const belumVerifikasi =
@@ -453,7 +594,7 @@ export function buatHandlerAuth(deps = {}) {
     if (belumVerifikasi) {
       return res.status(403).json({
         code: 'EMAIL_NOT_VERIFIED',
-        email: user.email,
+        email: emailPengguna,
         error:
           'Email akun Anda belum diverifikasi. Silakan periksa kotak masuk email Anda atau kirim ulang tautan verifikasi.',
       })
@@ -466,14 +607,17 @@ export function buatHandlerAuth(deps = {}) {
       })
     }
 
-    // Login berhasil → bersihkan penghitung gagal login
+    // Login berhasil → bersihkan penghitung gagal untuk pasangan IP:email & akun,
+    // tetapi pertahankan penghitung IP global agar penyerang tidak bisa mereset spray counter.
     await resetRateLimit(kunciLimit, queryFn)
+    await resetRateLimit(kunciLimitEmail, queryFn)
 
-    // Buat sesi perangkat & Refresh Token (7 hari)
+    // Buat sesi perangkat & Refresh Token (TTL dibaca dinamis dari REFRESH_TOKEN_TTL_DAYS)
+    const ttlRefresh = ttlRefreshDetik()
     const rawRefreshToken = buatTokenAcak(32)
     const refreshHash = hashToken(rawRefreshToken)
     const familyId = crypto.randomUUID()
-    const expiresAt = new Date(Date.now() + TTL_REFRESH_DETIK * 1000).toISOString()
+    const expiresAt = new Date(Date.now() + ttlRefresh * 1000).toISOString()
     const ua = userAgentDariPermintaan(req)
 
     let sessionId = familyId
@@ -485,18 +629,19 @@ export function buatHandlerAuth(deps = {}) {
     )
     if (sesiBaru?.rows?.[0]?.id) sessionId = sesiBaru.rows[0].id
 
-    const accessToken = buatAccessToken({ id: user.id, email: user.email, sid: sessionId })
-    res.setHeader('Set-Cookie', buatCookieRefresh(rawRefreshToken, req, TTL_REFRESH_DETIK))
+    const expiresIn = ttlAccessDetik()
+    const accessToken = buatAccessToken({ id: user.id, email: emailPengguna, sid: sessionId })
+    res.setHeader('Set-Cookie', buatCookieRefresh(rawRefreshToken, req, ttlRefresh))
 
     return res.status(200).json({
       ok: true,
       accessToken,
       token: accessToken,
-      expiresIn: 900,
+      expiresIn,
       user: {
         id: user.id,
         nama: user.nama,
-        email: user.email,
+        email: emailPengguna,
       },
     })
   }
@@ -535,107 +680,160 @@ export function buatHandlerAuth(deps = {}) {
       })
     }
 
+    const ttlRefresh = ttlRefreshDetik()
     const tokenHash = hashToken(rawRefreshToken)
-    const q = await queryFn(
-      `SELECT s.id, s.user_id, s.family_id, s.expires_at, s.revoked_at, s.revoke_reason,
-              u.nama, u.email, u.status, u.email_verified_at
-       FROM auth_sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = $1`,
-      [tokenHash],
-    )
-
-    if (!q.rowCount) {
-      res.setHeader('Set-Cookie', hapusCookieRefresh(req))
-      return res.status(401).json({
-        code: 'INVALID_SESSION',
-        error: 'Sesi login tidak valid, silakan masuk kembali.',
-      })
-    }
-
-    const sesi = q.rows[0]
-
-    // DETEKSI TOKEN REUSE: Jika token ini sudah pernah dicabut/dirotasi,
-    // cabut seluruh sesi dalam family_id tersebut!
-    if (sesi.revoked_at) {
-      await queryFn(
-        `UPDATE auth_sessions
-         SET revoked_at = COALESCE(revoked_at, now()),
-             revoke_reason = 'reuse_detected'
-         WHERE family_id = $1 AND revoked_at IS NULL`,
-        [sesi.family_id],
-      )
-      res.setHeader('Set-Cookie', hapusCookieRefresh(req))
-      return res.status(401).json({
-        code: 'TOKEN_REUSE_DETECTED',
-        error: 'Terdeteksi penggunaan ulang sesi lama. Demi keamanan, silakan masuk kembali.',
-      })
-    }
-
-    // Cek kedaluwarsa atau status akun tidak aktif
-    const sudahKedaluwarsa = new Date(sesi.expires_at).getTime() < Date.now()
-    const akunTidakAktif =
-      sesi.status === 'suspended' ||
-      sesi.status === 'pending_verification' ||
-      (!sesi.email_verified_at && sesi.status !== 'active')
-
-    if (sudahKedaluwarsa || akunTidakAktif) {
-      await queryFn(
-        `UPDATE auth_sessions
-         SET revoked_at = now(), revoke_reason = 'expired'
-         WHERE id = $1`,
-        [sesi.id],
-      )
-      res.setHeader('Set-Cookie', hapusCookieRefresh(req))
-      return res.status(401).json({
-        code: 'SESSION_EXPIRED',
-        error: 'Sesi login telah berakhir, silakan masuk kembali.',
-      })
-    }
-
-    // Rotasi Refresh Token secara atomik dalam satu transaksi SQL (WB-AUTH-05)
     const newRawToken = buatTokenAcak(32)
     const newTokenHash = hashToken(newRawToken)
-    const newExpiresAt = new Date(Date.now() + TTL_REFRESH_DETIK * 1000).toISOString()
+    const newExpiresAt = new Date(Date.now() + ttlRefresh * 1000).toISOString()
     const ua = userAgentDariPermintaan(req)
 
-    const newSessionId = await withTransaction(async (txQuery) => {
-      const baru = await txQuery(
-        `INSERT INTO auth_sessions (user_id, family_id, token_hash, user_agent, ip_address, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id`,
-        [sesi.user_id, sesi.family_id, newTokenHash, ua, ip, newExpiresAt],
-      )
-      const idBaru = baru.rows[0].id
+    let hasilTx
+    try {
+      hasilTx = await withTransaction(async (txQuery) => {
+        // Kunci baris auth_sessions (FOR UPDATE OF s) agar 2 permintaan paralel
+        // menggunakan refresh token yang sama diserialisasi secara atomik.
+        const q = await txQuery(
+          `SELECT s.id, s.user_id, s.family_id, s.expires_at, s.revoked_at, s.revoke_reason,
+                  u.nama, u.email, u.status, u.email_verified_at
+           FROM auth_sessions s
+           JOIN users u ON u.id = s.user_id
+           WHERE s.token_hash = $1
+           FOR UPDATE OF s`,
+          [tokenHash],
+        )
 
-      await txQuery(
-        `UPDATE auth_sessions
-         SET revoked_at = now(),
-             revoke_reason = 'rotation',
-             replaced_by_id = $2,
-             last_used_at = now()
-         WHERE id = $1`,
-        [sesi.id, idBaru],
-      )
-      return idBaru
-    })
+        if (!q.rowCount) {
+          return {
+            ok: false,
+            status: 401,
+            code: 'INVALID_SESSION',
+            error: 'Sesi login tidak valid, silakan masuk kembali.',
+          }
+        }
 
+        const sesi = q.rows[0]
+
+        // DETEKSI TOKEN REUSE / SESI SUDAH DICABUT:
+        // Jika token sudah pernah dirotasi atau dicabut, cabut seluruh sesi aktif pada family_id.
+        if (sesi.revoked_at) {
+          await txQuery(
+            `UPDATE auth_sessions
+             SET revoked_at = COALESCE(revoked_at, now()),
+                 revoke_reason = 'reuse_detected'
+             WHERE family_id = $1 AND revoked_at IS NULL`,
+            [sesi.family_id],
+          )
+          const adalahReuseRotasi =
+            sesi.revoke_reason === 'rotation' || sesi.revoke_reason === 'reuse_detected'
+          return {
+            ok: false,
+            status: 401,
+            code: adalahReuseRotasi ? 'TOKEN_REUSE_DETECTED' : 'SESSION_REVOKED',
+            error: adalahReuseRotasi
+              ? 'Terdeteksi penggunaan ulang sesi lama. Demi keamanan, silakan masuk kembali.'
+              : 'Sesi login telah dicabut atau berakhir, silakan masuk kembali.',
+          }
+        }
+
+        // Cek kedaluwarsa atau status akun tidak aktif
+        const sudahKedaluwarsa = new Date(sesi.expires_at).getTime() < Date.now()
+        const akunTidakAktif =
+          sesi.status === 'suspended' ||
+          sesi.status === 'pending_verification' ||
+          (!sesi.email_verified_at && sesi.status !== 'active')
+
+        if (sudahKedaluwarsa || akunTidakAktif) {
+          await txQuery(
+            `UPDATE auth_sessions
+             SET revoked_at = now(), revoke_reason = 'expired'
+             WHERE id = $1 AND revoked_at IS NULL`,
+            [sesi.id],
+          )
+          return {
+            ok: false,
+            status: 401,
+            code: 'SESSION_EXPIRED',
+            error: 'Sesi login telah berakhir, silakan masuk kembali.',
+          }
+        }
+
+        // Rotasi Refresh Token secara atomik dalam satu transaksi SQL (WB-AUTH-05 & H-02)
+        const baru = await txQuery(
+          `INSERT INTO auth_sessions (user_id, family_id, token_hash, user_agent, ip_address, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id`,
+          [sesi.user_id, sesi.family_id, newTokenHash, ua, ip, newExpiresAt],
+        )
+        const idBaru = baru.rows[0].id
+
+        // Klaim kondisional sesi lama: wajib masih belum dicabut (AND revoked_at IS NULL).
+        // Bila rowCount === 0 (kalah race condition paralel), ROLLBACK agar tidak ada sesi yatim.
+        const rotasi = await txQuery(
+          `UPDATE auth_sessions
+           SET revoked_at = now(),
+               revoke_reason = 'rotation',
+               replaced_by_id = $2,
+               last_used_at = now()
+           WHERE id = $1 AND revoked_at IS NULL
+           RETURNING id`,
+          [sesi.id, idBaru],
+        )
+
+        if (!rotasi.rowCount) {
+          const err = new Error('CONCURRENT_REFRESH_CONFLICT')
+          err.concurrentRefreshConflict = true
+          err.familyId = sesi.family_id
+          throw err
+        }
+
+        return { ok: true, newSessionId: idBaru, sesi }
+      })
+    } catch (err) {
+      if (err?.concurrentRefreshConflict) {
+        // Setelah transaksi kalah di-ROLLBACK (0 sesi yatim), cabut seluruh family_id demi keamanan
+        await queryFn(
+          `UPDATE auth_sessions
+           SET revoked_at = COALESCE(revoked_at, now()),
+               revoke_reason = 'reuse_detected'
+           WHERE family_id = $1 AND revoked_at IS NULL`,
+          [err.familyId],
+        ).catch(() => {})
+        res.setHeader('Set-Cookie', hapusCookieRefresh(req))
+        return res.status(401).json({
+          code: 'TOKEN_REUSE_DETECTED',
+          error: 'Terdeteksi penggunaan ulang sesi lama. Demi keamanan, silakan masuk kembali.',
+        })
+      }
+      throw err
+    }
+
+    if (!hasilTx.ok) {
+      res.setHeader('Set-Cookie', hapusCookieRefresh(req))
+      return res.status(hasilTx.status).json({
+        code: hasilTx.code,
+        error: hasilTx.error,
+      })
+    }
+
+    const { newSessionId, sesi } = hasilTx
+    const emailPengguna = normalisasiEmail(sesi.email)
+    const expiresIn = ttlAccessDetik()
     const accessToken = buatAccessToken({
       id: sesi.user_id,
-      email: sesi.email,
+      email: emailPengguna,
       sid: newSessionId,
     })
 
-    res.setHeader('Set-Cookie', buatCookieRefresh(newRawToken, req, TTL_REFRESH_DETIK))
+    res.setHeader('Set-Cookie', buatCookieRefresh(newRawToken, req, ttlRefresh))
     return res.status(200).json({
       ok: true,
       accessToken,
       token: accessToken,
-      expiresIn: 900,
+      expiresIn,
       user: {
         id: sesi.user_id,
         nama: sesi.nama,
-        email: sesi.email,
+        email: emailPengguna,
       },
     })
   }
@@ -674,6 +872,19 @@ export function buatHandlerAuth(deps = {}) {
              revoke_reason = COALESCE(revoke_reason, 'logout')
          WHERE token_hash = $1`,
         [tokenHash],
+      )
+    }
+
+    // Defense-in-depth (M-03): jika Authorization Bearer JWT turut dikirim saat logout,
+    // cabut pula sesi berdasarkan klaim sid agar Access Token langsung gugur meski cookie tak terbawa.
+    const klaimBearer = penggunaDariPermintaan(req)
+    if (klaimBearer?.sid && klaimBearer?.id) {
+      await queryFn(
+        `UPDATE auth_sessions
+         SET revoked_at = COALESCE(revoked_at, now()),
+             revoke_reason = COALESCE(revoke_reason, 'logout')
+         WHERE id = $1 AND user_id = $2`,
+        [klaimBearer.sid, klaimBearer.id],
       )
     }
 
@@ -725,7 +936,7 @@ export function buatHandlerAuth(deps = {}) {
 
     // Periksa kesiapan provider email SEBELUM query user agar status 503 tidak
     // membocorkan apakah alamat email terdaftar (anti-enumerasi tetap terjaga).
-    if (!cekEmailSiap()) {
+    if (!cekEmailSiap(req)) {
       console.error('[Auth API /forgot-password] Provider email belum dikonfigurasi.')
       return res.status(503).json({
         code: 'EMAIL_SERVICE_UNAVAILABLE',
@@ -738,7 +949,7 @@ export function buatHandlerAuth(deps = {}) {
       'Jika alamat email tersebut terdaftar di WarisMu, kami telah mengirimkan tautan untuk mengatur ulang password Anda.'
 
     const q = await queryFn(
-      'SELECT id, nama, email, status, email_verified_at FROM users WHERE email = $1',
+      'SELECT id, nama, email, status, email_verified_at FROM users WHERE lower(email) = $1',
       [surel],
     )
     if (!q.rowCount) {
@@ -747,9 +958,9 @@ export function buatHandlerAuth(deps = {}) {
     }
 
     const user = q.rows[0]
-    const akunTerverifikasi =
-      user.status === 'active' || (Boolean(user.email_verified_at) && user.status !== 'suspended')
-    if (!akunTerverifikasi || user.status === 'suspended') {
+    // Selaraskan kriteria kelayakan akun secara konsisten dengan validate-reset-token & reset-password (M-05)
+    const akunLayakReset = user.status === 'active' && Boolean(user.email_verified_at)
+    if (!akunLayakReset) {
       // Jangan kirim reset token untuk akun yang belum terverifikasi atau dinonaktifkan,
       // tetapi tetap kembalikan pesan generik yang sama untuk mencegah enumerasi akun.
       return res.status(200).json({ ok: true, cooldownSeconds: 60, message: pesanGenerik })
@@ -776,7 +987,7 @@ export function buatHandlerAuth(deps = {}) {
     })
 
     const hasilEmail = await mailerReset({
-      email: user.email,
+      email: normalisasiEmail(user.email) || surel,
       nama: user.nama,
       token: rawToken,
       req,
@@ -840,9 +1051,11 @@ export function buatHandlerAuth(deps = {}) {
 
     const tokenHash = hashToken(rawToken)
     const q = await queryFn(
-      `SELECT id, user_id, expires_at, used_at
-       FROM auth_tokens
-       WHERE token_hash = $1 AND purpose = 'password_reset'`,
+      `SELECT t.id, t.user_id, t.expires_at, t.used_at,
+              u.status, u.email_verified_at
+       FROM auth_tokens t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.token_hash = $1 AND t.purpose = 'password_reset'`,
       [tokenHash],
     )
 
@@ -871,6 +1084,17 @@ export function buatHandlerAuth(deps = {}) {
         valid: false,
         code: 'TOKEN_EXPIRED',
         error: `Tautan reset password telah kedaluwarsa (lebih dari ${ttlResetMenit()} menit). Silakan minta tautan baru.`,
+      })
+    }
+
+    // Pastikan status akun masih aktif & terverifikasi sebelum menampilkan form password baru (M-05)
+    if (baris.status !== 'active' || !baris.email_verified_at) {
+      return res.status(403).json({
+        ok: false,
+        valid: false,
+        code: 'ACCOUNT_NOT_ELIGIBLE',
+        error:
+          'Akun belum terverifikasi atau sedang dinonaktifkan sehingga password tidak dapat diatur ulang.',
       })
     }
 
@@ -958,63 +1182,75 @@ export function buatHandlerAuth(deps = {}) {
 
     // Eksekusi pemakaian token, pembaruan password, dan pencabutan seluruh sesi
     // secara ATOMIK dalam satu transaksi database (mencegah race condition & state parsial).
-    const hasilTx = await withTransaction(async (txQuery) => {
-      // Klaim token secara kondisional (mencegah penggunaan ganda secara paralel / TOCTOU)
-      const klaim = await txQuery(
-        `UPDATE auth_tokens
-         SET used_at = now()
-         WHERE id = $1 AND purpose = 'password_reset' AND used_at IS NULL
-         RETURNING id`,
-        [baris.id],
-      )
-      if (!klaim.rowCount) {
-        return { ok: false, code: 'TOKEN_ALREADY_USED' }
+    let hasilTx
+    try {
+      hasilTx = await withTransaction(async (txQuery) => {
+        // Klaim token secara kondisional (mencegah penggunaan ganda secara paralel / TOCTOU)
+        const klaim = await txQuery(
+          `UPDATE auth_tokens
+           SET used_at = now()
+           WHERE id = $1 AND purpose = 'password_reset' AND used_at IS NULL
+           RETURNING id`,
+          [baris.id],
+        )
+        if (!klaim.rowCount) {
+          return { ok: false, code: 'TOKEN_ALREADY_USED' }
+        }
+
+        // Batalkan juga token reset lain milik user ini bila ada
+        await txQuery(
+          `UPDATE auth_tokens
+           SET used_at = now()
+           WHERE user_id = $1 AND purpose = 'password_reset' AND used_at IS NULL`,
+          [baris.user_id],
+        )
+
+        // Perbarui password_hash TANPA mengubah status verifikasi email atau mengaktifkan akun suspended
+        const updateUser = await txQuery(
+          `UPDATE users
+           SET password_hash = $2,
+               password_changed_at = now(),
+               updated_at = now()
+           WHERE id = $1 AND status = 'active' AND email_verified_at IS NOT NULL
+           RETURNING id`,
+          [baris.user_id, hashSandiBaru],
+        )
+        if (!updateUser.rowCount) {
+          // Lempar error terstruktur agar transaksi melakukan ROLLBACK penuh (M-05)
+          const err = new Error('ACCOUNT_NOT_ELIGIBLE')
+          err.authResponse = {
+            status: 403,
+            body: {
+              code: 'ACCOUNT_NOT_ELIGIBLE',
+              error:
+                'Akun belum terverifikasi atau sedang dinonaktifkan sehingga password tidak dapat diatur ulang.',
+            },
+          }
+          throw err
+        }
+
+        // CABUT SELURUH SESI AKTIF PENGGUNA DI SEMUA PERANGKAT
+        await txQuery(
+          `UPDATE auth_sessions
+           SET revoked_at = now(),
+               revoke_reason = 'password_reset'
+           WHERE user_id = $1 AND revoked_at IS NULL`,
+          [baris.user_id],
+        )
+
+        return { ok: true }
+      })
+    } catch (err) {
+      if (err?.authResponse) {
+        return res.status(err.authResponse.status).json(err.authResponse.body)
       }
-
-      // Batalkan juga token reset lain milik user ini bila ada
-      await txQuery(
-        `UPDATE auth_tokens
-         SET used_at = now()
-         WHERE user_id = $1 AND purpose = 'password_reset' AND used_at IS NULL`,
-        [baris.user_id],
-      )
-
-      // Perbarui password_hash TANPA mengubah status verifikasi email atau mengaktifkan akun suspended
-      const updateUser = await txQuery(
-        `UPDATE users
-         SET password_hash = $2,
-             password_changed_at = now(),
-             updated_at = now()
-         WHERE id = $1 AND status = 'active' AND email_verified_at IS NOT NULL
-         RETURNING id`,
-        [baris.user_id, hashSandiBaru],
-      )
-      if (!updateUser.rowCount) {
-        return { ok: false, code: 'ACCOUNT_NOT_ELIGIBLE' }
-      }
-
-      // CABUT SELURUH SESI AKTIF PENGGUNA DI SEMUA PERANGKAT
-      await txQuery(
-        `UPDATE auth_sessions
-         SET revoked_at = now(),
-             revoke_reason = 'password_reset'
-         WHERE user_id = $1 AND revoked_at IS NULL`,
-        [baris.user_id],
-      )
-
-      return { ok: true }
-    })
+      throw err
+    }
 
     if (!hasilTx.ok) {
-      if (hasilTx.code === 'TOKEN_ALREADY_USED') {
-        return res.status(400).json({
-          code: 'TOKEN_ALREADY_USED',
-          error: 'Tautan reset password ini sudah pernah digunakan. Silakan minta tautan baru jika diperlukan.',
-        })
-      }
-      return res.status(403).json({
-        code: 'ACCOUNT_NOT_ELIGIBLE',
-        error: 'Akun belum terverifikasi atau sedang dinonaktifkan sehingga password tidak dapat diatur ulang.',
+      return res.status(400).json({
+        code: 'TOKEN_ALREADY_USED',
+        error: 'Tautan reset password ini sudah pernah digunakan. Silakan minta tautan baru jika diperlukan.',
       })
     }
 
@@ -1035,7 +1271,7 @@ export function buatHandlerAuth(deps = {}) {
 
     if (cekKonfig()) {
       return res.status(500).json({
-        error: 'Konfigurasi server belum lengkap (DATABASE_URL / JWT_SECRET)',
+        error: 'Konfigurasi layanan server belum lengkap.',
       })
     }
 
@@ -1065,6 +1301,14 @@ export function buatHandlerAuth(deps = {}) {
           return res.status(404).json({ error: `Endpoint autentikasi /api/auth/${aksi} tidak ditemukan.` })
       }
     } catch (galat) {
+      if (galat instanceof RateLimitUnavailableError || galat?.code === 'RATE_LIMIT_UNAVAILABLE') {
+        return res.status(503).json({
+          code: 'RATE_LIMIT_UNAVAILABLE',
+          error:
+            galat.message ||
+            'Layanan keamanan autentikasi sementara tidak tersedia. Silakan coba lagi beberapa saat lagi.',
+        })
+      }
       console.error(`[Auth API /${aksi}] Error:`, galat?.message || galat)
       return res.status(500).json({
         error: 'Terjadi kesalahan pada server autentikasi. Silakan coba lagi.',

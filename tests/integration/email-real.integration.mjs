@@ -1,22 +1,46 @@
 // ============================================================================
-// SKRIP UJI INTEGRASI EMAIL NYATA (MANUAL — TERPISAH DARI `npm test`)
+// SKRIP UJI INTEGRASI EMAIL NYATA — GOOGLE APPS SCRIPT (warisanmu12@gmail.com)
 // ----------------------------------------------------------------------------
-// Cara menjalankan setelah BREVO_API_KEY atau RESEND_API_KEY diisi di .env.local:
-//   node tests/integration/email-real.integration.mjs alamat-penerima@email.com
+// Cara menjalankan setelah Web App dideploy menggunakan akun warisanmu12@gmail.com
+// serta GOOGLE_APPS_SCRIPT_URL & GOOGLE_APPS_SCRIPT_SECRET diisi di .env.local:
 //
-// Catatan:
-//   - Skrip ini benar-benar mengirim 1 email uji reset password ke alamat tujuan.
-//   - Tidak pernah mengembalikan sukses palsu apabila kredensial belum dikonfigurasi.
-//   - Tidak mencetak token atau API key ke terminal.
+//   1. Uji lengkap (verifikasi 2 email + reset 2 email + formulir kontak):
+//      node tests/integration/email-real.integration.mjs email1@gmail.com email2@domainlain.com --jenis=all
+//
+//   2. Uji per jenis:
+//      node tests/integration/email-real.integration.mjs email1@gmail.com email2@domainlain.com --jenis=verify
+//      node tests/integration/email-real.integration.mjs email1@gmail.com email2@domainlain.com --jenis=reset
+//      node tests/integration/email-real.integration.mjs --jenis=contact
+//
+// Catatan Keamanan:
+//   - Memverifikasi bahwa senderEmail yang dilaporkan Apps Script adalah warisanmu12@gmail.com.
+//   - Tidak pernah mengembalikan sukses palsu apabila konfigurasi belum valid.
+//   - Tidak pernah mencetak secret, token mentah, deployment ID, atau tautan rahasia ke terminal.
 // ============================================================================
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { apakahProviderEmailSiap, kirimEmailResetPassword } from '../../lib/mailer.js'
+import { fileURLToPath } from 'node:url'
+import {
+  alamatEmailKontakTujuan,
+  alamatEmailPengirimResmi,
+  kirimEmailKontak,
+  kirimEmailResetPassword,
+  kirimEmailVerifikasi,
+  validasiKonfigurasiEmail,
+} from '../../lib/mailer.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 function muatEnvLokal() {
-  const berkas = path.resolve(process.cwd(), '.env.local')
-  if (!fs.existsSync(berkas)) return
+  const kandidat = [
+    path.resolve(__dirname, '../../.env.local'),
+    path.resolve(process.cwd(), '.env.local'),
+  ]
+  const berkas = kandidat.find((p) => fs.existsSync(p))
+  if (!berkas) return
+
+  const envShell = new Set(Object.keys(process.env))
   const isi = fs.readFileSync(berkas, 'utf8')
   for (const baris of isi.split(/\r?\n/)) {
     const bersih = baris.trim()
@@ -25,40 +49,105 @@ function muatEnvLokal() {
     if (idx === -1) continue
     const kunci = bersih.slice(0, idx).trim()
     const nilai = bersih.slice(idx + 1).trim()
-    if (kunci && !process.env[kunci]) process.env[kunci] = nilai
+    if (kunci && !envShell.has(kunci)) process.env[kunci] = nilai
   }
 }
 
 muatEnvLokal()
 
-const emailTujuan = String(process.argv[2] || '').trim()
-if (!emailTujuan || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTujuan)) {
-  console.error('Penggunaan: node tests/integration/email-real.integration.mjs <email-tujuan-valid>')
+const argumen = process.argv.slice(2)
+const daftarEmail = argumen.filter((a) => !a.startsWith('--')).map((e) => e.trim())
+const argJenis = argumen.find((a) => a.startsWith('--jenis='))
+const jenis = argJenis ? argJenis.split('=')[1].trim().toLowerCase() : 'verify'
+
+const jenisValid = new Set(['verify', 'reset', 'contact', 'all'])
+if (!jenisValid.has(jenis)) {
+  console.error('Parameter --jenis harus bernilai "verify", "reset", "contact", atau "all".')
+  process.exit(1)
+}
+if (jenis !== 'contact' && (!daftarEmail.length || daftarEmail.some((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)))) {
+  console.error(
+    'Penggunaan: node tests/integration/email-real.integration.mjs <email1> [email2 ...] [--jenis=verify|reset|contact|all]',
+  )
   process.exit(1)
 }
 
-if (!apakahProviderEmailSiap()) {
-  console.error(
-    '[BLOCKED] BREVO_API_KEY dan RESEND_API_KEY belum terisi di .env.local / environment. Isi salah satunya terlebih dahulu.',
-  )
+const cek = validasiKonfigurasiEmail({})
+if (!cek.ok) {
+  console.error('[BLOCKED] Konfigurasi Google Apps Script belum siap untuk pengujian nyata:', {
+    provider: cek.provider || null,
+    code: cek.code,
+    error: cek.error,
+  })
   process.exit(2)
 }
 
-const tokenUji = crypto.randomBytes(32).toString('hex')
-console.log(`Mengirim email uji reset password ke ${emailTujuan} melalui provider nyata...`)
+const pengirimResmi = alamatEmailPengirimResmi()
+let adaGagal = false
 
-const hasil = await kirimEmailResetPassword({
-  email: emailTujuan,
-  nama: 'Pengguna Uji WarisMu',
-  token: tokenUji,
-})
-
-if (!hasil.ok) {
-  console.error('[FAIL] Pengiriman email nyata gagal:', { code: hasil.code, status: hasil.status || null })
-  process.exit(1)
+async function laporkanHasil(label, domainTujuan, hasil) {
+  if (!hasil.ok) {
+    adaGagal = true
+    console.error(`[FAIL] ${label}:`, {
+      domainTujuan,
+      provider: hasil.provider || cek.provider,
+      code: hasil.code,
+      status: hasil.status || null,
+    })
+    return
+  }
+  console.log(`[PASS] ${label}:`, {
+    domainTujuan,
+    provider: hasil.provider,
+    senderEmail: hasil.senderEmail || '(tidak dilaporkan)',
+    senderMatchesOfficial: hasil.senderEmail === pengirimResmi,
+    messageId: hasil.messageId || '(tidak dikembalikan)',
+    remainingQuota: hasil.remainingQuota ?? '(tidak dilaporkan)',
+  })
 }
 
-console.log('[PASS] Email reset password nyata diterima provider:', {
-  provider: hasil.provider,
-  messageId: hasil.messageId || '(tidak dikembalikan provider)',
-})
+const urutanJenis = jenis === 'all' ? ['verify', 'reset', 'contact'] : [jenis]
+
+for (const tahap of urutanJenis) {
+  if (tahap === 'contact') {
+    const tujuanKontak = alamatEmailKontakTujuan()
+    console.log(`Mengirim email uji (contact) ke ${tujuanKontak} via provider="${cek.provider}"...`)
+    const hasil = await kirimEmailKontak({
+      namaPengirim: 'Penguji Formulir Kontak WarisMu',
+      emailPengirim: daftarEmail[0] || pengirimResmi,
+      topik: 'Uji Integrasi Formulir Kontak WarisMu',
+      pesan: 'Ini adalah pesan pengujian otomatis untuk memverifikasi pengiriman formulir kontak melalui akun resmi warisanmu12@gmail.com.',
+    })
+    await laporkanHasil('contact', tujuanKontak.split('@')[1] || 'unknown', hasil)
+    continue
+  }
+
+  for (const emailTujuan of daftarEmail) {
+    const tokenUji = crypto.randomBytes(32).toString('hex')
+    const domainTujuan = emailTujuan.split('@')[1] || '(tidak diketahui)'
+    console.log(`Mengirim email uji (${tahap}) ke domain "${domainTujuan}" via provider="${cek.provider}"...`)
+
+    const hasil =
+      tahap === 'verify'
+        ? await kirimEmailVerifikasi({
+            email: emailTujuan,
+            nama: 'Pengguna Uji WarisMu',
+            token: tokenUji,
+            req: {},
+          })
+        : await kirimEmailResetPassword({
+            email: emailTujuan,
+            nama: 'Pengguna Uji WarisMu',
+            token: tokenUji,
+            req: {},
+          })
+
+    await laporkanHasil(tahap, domainTujuan, hasil)
+  }
+}
+
+console.log(
+  `\nCatatan Verifikasi Header: Buka email yang masuk di kotak masuk penerima lalu periksa header "From" (Detail Pengirim / Show original) untuk memastikan pengirim aktual adalah "${pengirimResmi}".`,
+)
+
+if (adaGagal) process.exit(1)

@@ -2,10 +2,10 @@
 // MESIN KALKULATOR FARAID LOKAL & KOMPREHENSIF — WARISMU
 // ============================================================================
 // Menggunakan SATU sumber kebenaran mesin hitung deterministik bersama backend
-// (../../api/lib/faraidhLokal.js) agar hasil di halaman /kalkulator dan /chat
+// (../../lib/faraidhLokal.js) agar hasil di halaman /kalkulator dan /chat
 // 100% konsisten, bebas duplikasi algoritma, dan mudah diuji.
 // ============================================================================
-import { hitungFaraidDetail } from '../../lib/faraidhLokal.js'
+import { hitungFaraidDetail, hitungTirkahBersih, parseAngkaBersih } from '../../lib/faraidhLokal.js'
 
 // Metadata informasi & dalil syariat per ahli waris
 export const INFO_AHLI_WARIS = {
@@ -123,12 +123,62 @@ export const INFO_AHLI_WARIS = {
     khi: 'KHI Pasal 181',
     penjelasan: 'Mendapat 1/6 jika 1 orang, atau 1/3 dibagi rata laki-laki dan perempuan jika lebih dari 1 orang (kalalah).',
   },
-  dzawil_arhaam: {
-    label: 'Dzawil Arham / Baitul Mal',
-    kategori: 'Kerabat Khusus',
-    dalil: 'Kaidah Faraid KHI',
+  anak_laki_laki_saudara_kandung: {
+    label: 'Keponakan Laki-Laki (dari Sdr Kandung)',
+    kategori: 'Kerabat Lanjutan',
+    dalil: 'Hadis Riwayat Bukhari-Muslim (Ashabah)',
     khi: 'KHI Buku II',
-    penjelasan: 'Kerabat yang tidak termasuk ashabul furudh maupun ashabah, atau sisa harta bila hanya pasangan yang menjadi ahli waris.',
+    penjelasan: 'Mewarisi sisa (Ashabah) bila tidak terhalang keturunan laki-laki, ayah, kakek, atau saudara laki-laki kandung/seayah.',
+  },
+  anak_laki_laki_saudara_tiri_seayah: {
+    label: 'Keponakan Laki-Laki (dari Sdr Seayah)',
+    kategori: 'Kerabat Lanjutan',
+    dalil: 'Hadis Riwayat Bukhari-Muslim (Ashabah)',
+    khi: 'KHI Buku II',
+    penjelasan: 'Mewarisi sisa (Ashabah) bila tidak ada ahli waris ashabah yang lebih dekat darinya.',
+  },
+  saudara_kandung_ayah: {
+    label: 'Paman Kandung (Sdr Lk Kandung Ayah)',
+    kategori: 'Kerabat Lanjutan',
+    dalil: 'Hadis Riwayat Bukhari-Muslim (Ashabah)',
+    khi: 'KHI Buku II',
+    penjelasan: 'Mewarisi sisa (Ashabah) bila tidak ada keturunan laki-laki, ayah, kakek, saudara, maupun keponakan laki-laki.',
+  },
+  saudara_tiri_seayah_ayah: {
+    label: 'Paman Seayah (Sdr Lk Seayah Ayah)',
+    kategori: 'Kerabat Lanjutan',
+    dalil: 'Hadis Riwayat Bukhari-Muslim (Ashabah)',
+    khi: 'KHI Buku II',
+    penjelasan: 'Mewarisi sisa (Ashabah) bila tidak ada paman kandung atau kerabat ashabah yang lebih dekat.',
+  },
+  anak_laki_laki_saudara_kandung_ayah: {
+    label: 'Sepupu Laki-Laki (Anak Paman Kandung)',
+    kategori: 'Kerabat Lanjutan',
+    dalil: 'Hadis Riwayat Bukhari-Muslim (Ashabah)',
+    khi: 'KHI Buku II',
+    penjelasan: 'Mewarisi sisa (Ashabah) bila tidak ada paman atau kerabat ashabah yang lebih dekat.',
+  },
+  anak_laki_laki_saudara_tiri_seayah_ayah: {
+    label: 'Sepupu Laki-Laki (Anak Paman Seayah)',
+    kategori: 'Kerabat Lanjutan',
+    dalil: 'Hadis Riwayat Bukhari-Muslim (Ashabah)',
+    khi: 'KHI Buku II',
+    penjelasan: 'Mewarisi sisa (Ashabah) bila tidak ada sepupu dari paman kandung atau kerabat ashabah yang lebih dekat.',
+  },
+  pria_wanita_yang_memerdekakan_budak: {
+    label: 'Mu’tiq / Mu’tiqah (Wala’)',
+    kategori: 'Kerabat Lain / Lembaga',
+    dalil: 'Kaidah Faraid Klasik',
+    khi: 'KHI Buku II',
+    penjelasan: 'Tidak relevan di Indonesia modern dan selalu bernilai 0 pada simulasi standar.',
+  },
+  dzawil_arhaam: {
+    label: 'Zawil Arham / Baitul Mal',
+    kategori: 'Kerabat Lain / Lembaga',
+    dalil: 'Kaidah Faraid & KHI',
+    khi: 'KHI Buku II',
+    penjelasan:
+      'Kerabat di luar penerima bagian pasti (Ashabul Furudh) dan penerima sisa (Ashabah), seperti cucu dari anak perempuan atau paman dari pihak ibu. Jika tidak ada kerabat yang berhak menerima sisa harta, pengelolaannya diarahkan ke Baitul Mal (lembaga pengelola harta umat Islam) atau ditetapkan melalui Pengadilan Agama.',
   },
 }
 
@@ -142,39 +192,44 @@ export function formatRupiah(nilai) {
   }).format(n)
 }
 
-// Parser input nominal angka bersih
+// Parser input nominal angka bersih (delegasi ke kontrak tunggal lib/tirkah.js)
 export function bersihkanAngka(teks) {
-  if (typeof teks === 'number') return Number.isFinite(teks) ? Math.max(0, Math.floor(teks)) : 0
-  const bersih = String(teks || '').replace(/[^\d]/g, '')
-  return Math.max(0, parseInt(bersih, 10) || 0)
+  return parseAngkaBersih(teks)
 }
 
 // Fungsi Utama: Hitung Faraid Komprehensif
 export function hitungFaraidKomprehensif({
   genderPewaris = 'laki_laki',
   totalHartaKotor = 0,
+  hartaBersama = 0,
   hutangPewaris = 0,
   biayaJenazah = 0,
   wasiatPewaris = 0,
   ahliWaris = {},
 }) {
-  const hartaKotor = Math.max(0, bersihkanAngka(totalHartaKotor))
-  const hutang = Math.max(0, bersihkanAngka(hutangPewaris))
-  const biayaPengurusan = Math.max(0, bersihkanAngka(biayaJenazah))
+  const tirkah = hitungTirkahBersih({
+    totalHartaKotor,
+    hartaBersama,
+    hutangPewaris,
+    biayaJenazah,
+    wasiatPewaris,
+  })
+  const {
+    hartaKotor,
+    hartaBersama: hartaBersamaValid,
+    bagianPasanganGonoGini,
+    hartaPewaris,
+    hutang,
+    biayaPengurusan,
+    batasMaksWasiat,
+    wasiatInput: inputWasiat,
+    wasiatDijalankan,
+    wasiatDipotong,
+    totalPengurang,
+    hartaBersih,
+  } = tirkah
 
-  // Dalam syariat: Harta Kotor dikurangi Hutang dan Biaya Jenazah dahulu
-  const sisaSebelumWasiat = Math.max(0, hartaKotor - hutang - biayaPengurusan)
-
-  // Batas maksimal wasiat syariat adalah 1/3 dari harta bersih sebelum wasiat
-  const batasMaksWasiat = sisaSebelumWasiat / 3
-  const inputWasiat = Math.max(0, bersihkanAngka(wasiatPewaris))
-  const wasiatDijalankan = Math.min(inputWasiat, batasMaksWasiat)
-  const wasiatDipotong = inputWasiat > batasMaksWasiat
-
-  // Harta Bersih Warisan (Tirkah) yang siap dibagi
-  const hartaBersih = Math.max(0, sisaSebelumWasiat - wasiatDijalankan)
-
-  // Normalisasi data ahli waris sesuai gender pewaris
+  // Normalisasi data ahli waris sesuai gender pewaris (23 field seragam dengan backend)
   const dataAhliWaris = {
     anak_laki_laki: bersihkanAngka(ahliWaris.anak_laki_laki),
     cucu_laki_laki: bersihkanAngka(ahliWaris.cucu_laki_laki),
@@ -198,6 +253,7 @@ export function hitungFaraidKomprehensif({
     ibu_kakek: bersihkanAngka(ahliWaris.ibu_kakek),
     suami: genderPewaris === 'perempuan' ? bersihkanAngka(ahliWaris.suami) : 0,
     istri: genderPewaris === 'laki_laki' ? bersihkanAngka(ahliWaris.istri) : 0,
+    pria_wanita_yang_memerdekakan_budak: 0,
   }
 
   const adaKeturunan = Boolean(
@@ -289,13 +345,16 @@ export function hitungFaraidKomprehensif({
   return {
     ringkasanHarta: {
       hartaKotor,
+      hartaBersama: hartaBersamaValid,
+      bagianPasanganGonoGini,
+      hartaPewaris,
       hutang,
       biayaPengurusan,
       wasiatInput: inputWasiat,
       wasiatDijalankan,
       wasiatDipotong,
       batasMaksWasiat,
-      totalPengurang: hutang + biayaPengurusan + wasiatDijalankan,
+      totalPengurang,
       hartaBersih,
       totalDanaTerdistribusi: Number(totalDanaTerdistribusi.toFixed(2)),
       sisaTidakTerbagi: sisaTidakTerbagi < 1 ? 0 : sisaTidakTerbagi,

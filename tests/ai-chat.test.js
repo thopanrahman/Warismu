@@ -200,6 +200,7 @@ test('AI-04: Guard menolak mengirim API key OpenRouter (sk-or-v1-...) ke endpoin
 
 test('AI-05: Hybrid Chat menjaga angka dari mesin Faraid deterministik & tetap tampilkan hasil bila LLM narasi gagal', async () => {
   const handler = buatHandlerChat({
+    cekRateLimit: async () => ({ boleh: true, sisa: 19 }),
     ekstrakData: async () => ({
       ok: true,
       provider: 'gemini',
@@ -244,6 +245,7 @@ test('AI-05: Hybrid Chat menjaga angka dari mesin Faraid deterministik & tetap t
 
 test('AI-06: Jika seluruh LLM gagal, /api/chat balas HTTP 200 mode mock dengan label jujur (zero-crash)', async () => {
   const handler = buatHandlerChat({
+    cekRateLimit: async () => ({ boleh: true, sisa: 19 }),
     ekstrakData: async () => ({
       ok: false,
       code: 'NO_PROVIDER',

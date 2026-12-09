@@ -1,12 +1,17 @@
 <script setup>
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import BrandLogo from '../components/BrandLogo.vue'
+import { bersihkanTokenDariRoute, fetchJsonDenganTimeout } from '../lib/urlToken.js'
 
 const route = useRoute()
+const router = useRouter()
+const tokenAktif = ref(String(route.query.token || '').trim())
 const statusVerifikasi = ref('memuat') // 'memuat' | 'sukses' | 'gagal'
 const pesan = ref('Sedang memverifikasi tautan email Anda…')
 const kodeGalat = ref('')
+
+const BATAS_WAKTU_API = 20_000
 
 // Form kirim ulang bila token kedaluwarsa / tidak valid
 const emailUlang = ref(String(route.query.email || ''))
@@ -31,8 +36,17 @@ function mulaiCooldown(detik = 60) {
 
 onUnmounted(() => clearInterval(timerCooldown))
 
+function bersihkanTokenDariUrl() {
+  bersihkanTokenDariRoute(route, router)
+}
+
 async function verifikasiToken() {
-  const token = String(route.query.token || '').trim()
+  const dariQuery = String(route.query.token || '').trim()
+  if (dariQuery) {
+    tokenAktif.value = dariQuery
+    bersihkanTokenDariUrl()
+  }
+  const token = tokenAktif.value
   if (!token) {
     statusVerifikasi.value = 'gagal'
     kodeGalat.value = 'MISSING_TOKEN'
@@ -41,28 +55,26 @@ async function verifikasiToken() {
   }
 
   statusVerifikasi.value = 'memuat'
-  try {
-    const res = await fetch('/api/auth/verify-email', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-    })
-    const data = await res.json().catch(() => ({}))
-
-    if (!res.ok) {
-      statusVerifikasi.value = 'gagal'
-      kodeGalat.value = data.code || 'INVALID_TOKEN'
-      pesan.value = data.error || 'Tautan verifikasi tidak valid atau sudah kedaluwarsa.'
-      return
-    }
-
-    statusVerifikasi.value = 'sukses'
-    pesan.value = data.message || 'Email Anda berhasil diverifikasi. Akun WarisMu Anda kini sudah aktif.'
-  } catch {
+  const hasil = await fetchJsonDenganTimeout('/api/auth/verify-email', { token }, { timeoutMs: BATAS_WAKTU_API })
+  if (hasil.isTimeout || hasil.isNetworkError) {
     statusVerifikasi.value = 'gagal'
-    kodeGalat.value = 'NETWORK_ERROR'
-    pesan.value = 'Gagal menghubungi server verifikasi. Silakan periksa koneksi internet Anda.'
+    kodeGalat.value = hasil.isTimeout ? 'TIMEOUT_ERROR' : 'NETWORK_ERROR'
+    pesan.value = hasil.isTimeout
+      ? 'Permintaan verifikasi melebihi batas waktu. Silakan coba beberapa saat lagi.'
+      : 'Gagal menghubungi server verifikasi. Silakan periksa koneksi internet Anda.'
+    return
   }
+
+  if (!hasil.ok) {
+    statusVerifikasi.value = 'gagal'
+    kodeGalat.value = hasil.data.code || 'INVALID_TOKEN'
+    pesan.value = hasil.data.error || 'Tautan verifikasi tidak valid atau sudah kedaluwarsa.'
+    return
+  }
+
+  tokenAktif.value = ''
+  statusVerifikasi.value = 'sukses'
+  pesan.value = hasil.data.message || 'Email Anda berhasil diverifikasi. Akun WarisMu Anda kini sudah aktif.'
 }
 
 async function kirimUlang() {
@@ -76,23 +88,26 @@ async function kirimUlang() {
 
   sedangKirimUlang.value = true
   try {
-    const res = await fetch('/api/auth/resend-verification', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: surel }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      if (res.status === 429 && data.retryAfterSeconds) {
-        mulaiCooldown(data.retryAfterSeconds)
-      }
-      galatKirimUlang.value = data.error || 'Gagal mengirim ulang email verifikasi.'
+    const hasil = await fetchJsonDenganTimeout(
+      '/api/auth/resend-verification',
+      { email: surel },
+      { timeoutMs: BATAS_WAKTU_API },
+    )
+    if (hasil.isTimeout || hasil.isNetworkError) {
+      galatKirimUlang.value = hasil.isTimeout
+        ? 'Permintaan melebihi batas waktu. Silakan coba lagi.'
+        : 'Gagal terhubung ke server. Coba lagi nanti.'
       return
     }
-    pesanKirimUlang.value = data.message || 'Tautan verifikasi baru telah dikirim ke email Anda.'
-    mulaiCooldown(data.cooldownSeconds || 60)
-  } catch {
-    galatKirimUlang.value = 'Gagal terhubung ke server. Coba lagi nanti.'
+    if (!hasil.ok) {
+      if (hasil.status === 429 && hasil.data.retryAfterSeconds) {
+        mulaiCooldown(hasil.data.retryAfterSeconds)
+      }
+      galatKirimUlang.value = hasil.data.error || 'Gagal mengirim ulang email verifikasi.'
+      return
+    }
+    pesanKirimUlang.value = hasil.data.message || 'Tautan verifikasi baru telah dikirim ke email Anda.'
+    mulaiCooldown(hasil.data.cooldownSeconds || 60)
   } finally {
     sedangKirimUlang.value = false
   }
@@ -101,8 +116,12 @@ async function kirimUlang() {
 onMounted(verifikasiToken)
 watch(
   () => route.query.token,
-  (baru, lama) => {
-    if (baru && baru !== lama) verifikasiToken()
+  (baru) => {
+    const bersih = String(baru || '').trim()
+    if (bersih && bersih !== tokenAktif.value) {
+      tokenAktif.value = bersih
+      verifikasiToken()
+    }
   },
 )
 </script>

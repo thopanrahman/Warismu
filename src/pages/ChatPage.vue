@@ -5,11 +5,26 @@ import ChatBubble from '../components/ChatBubble.vue'
 import ChatSidebar from '../components/ChatSidebar.vue'
 import PanelIcon from '../components/PanelIcon.vue'
 import BrandLogo from '../components/BrandLogo.vue'
-import { ambilPengguna, keluarAkun, panggilApi } from '../lib/akun.js'
+import {
+  adaMigrasiChatTertunda,
+  ambilPengguna,
+  bersihkanSesiLokal,
+  headerAuth,
+  migrasiSesiTamu,
+  panggilApi,
+} from '../lib/akun.js'
+import { bacaStreamChat } from '../lib/chatStream.js'
+
+const BATAS_WAKTU_CHAT_MS = 52_000 // Selaras di atas deadline backend 48s agar fallback backend selesai dulu
+const MAKS_PANJANG_PESAN_UI = 2_000
+let kendaliChatAktif = null
+let dibatalkanPengguna = false
 
 // ============ STATE ============
 const pesanBaru = ref('')
 const sedangMengetik = ref(false)
+const sedangStream = ref(false)
+const statusStream = ref('')
 const galatApi = ref('')
 const teksGagal = ref('')
 const konfirmasiHapus = ref(false)
@@ -30,6 +45,8 @@ const judulSesiAktif = ref('')
 const sesiTersimpan = reactive({})
 const memuatRiwayat = ref(false)
 const galatRiwayat = ref('')
+const migrasiTertunda = ref(false)
+const sedangMigrasiUlang = ref(false)
 
 function ringkasPesan(p) {
   return {
@@ -37,6 +54,7 @@ function ringkasPesan(p) {
     teks: p.teks,
     tanya_lanjutan: Array.isArray(p.tanya_lanjutan) ? p.tanya_lanjutan : [],
     data_saat_ini: p.data_saat_ini ?? null,
+    tampilkan_formulir: p.tampilkan_formulir === true,
     selesai: Boolean(p.selesai),
     mode: p.mode ?? null,
     hasil: p.hasil ?? null,
@@ -47,12 +65,58 @@ function ringkasPesan(p) {
   }
 }
 
-function sesiHabis() {
-  keluarAkun()
-  pengguna.value = null
+function bersihkanStateRiwayat() {
   daftarRiwayat.splice(0)
   Object.keys(sesiTersimpan).forEach((k) => delete sesiTersimpan[k])
   sesiAktifId.value = null
+  judulSesiAktif.value = ''
+  migrasiTertunda.value = false
+}
+
+function sesiHabis() {
+  bersihkanSesiLokal()
+  pengguna.value = null
+  bersihkanStateRiwayat()
+  galatRiwayat.value = 'Sesi login Anda telah berakhir. Silakan masuk kembali untuk mengakses riwayat.'
+}
+
+function sinkronStatusAuth() {
+  const sebelumnya = pengguna.value
+  const sekarang = ambilPengguna()
+  if (!sekarang) {
+    if (sebelumnya) {
+      pengguna.value = null
+      bersihkanStateRiwayat()
+      daftarPesan.splice(0)
+    }
+    return
+  }
+  if (!sebelumnya || sebelumnya.id !== sekarang.id) {
+    pengguna.value = sekarang
+    bersihkanStateRiwayat()
+    muatRiwayatServer()
+  }
+}
+
+async function cobaMigrasiTertunda() {
+  if (!sudahMasuk.value || !adaMigrasiChatTertunda() || sedangMigrasiUlang.value) return
+  sedangMigrasiUlang.value = true
+  try {
+    const hasil = await migrasiSesiTamu()
+    if (!hasil.ok) {
+      migrasiTertunda.value = true
+      galatRiwayat.value =
+        hasil.error || 'Riwayat konsultasi tamu belum berhasil disimpan ke server. Silakan coba ulang.'
+      return
+    }
+    migrasiTertunda.value = false
+    galatRiwayat.value = ''
+    if (hasil.dimigrasi) {
+      await muatRiwayatServer()
+    }
+  } finally {
+    sedangMigrasiUlang.value = false
+  }
 }
 
 async function muatRiwayatServer() {
@@ -83,15 +147,16 @@ function simpanSesiAktif() {
 }
 
 async function simpanSesiSekarang() {
-  if (!sudahMasuk.value || !daftarPesan.length) return
-  const judul = judulSesiAktif.value || potongJudul(daftarPesan[0]?.teks || 'Konsultasi Waris')
+  const pesanValid = daftarPesan.filter((p) => !p.streaming && (String(p.teks || '').trim() || p.hasil))
+  if (!sudahMasuk.value || !pesanValid.length) return
+  const judul = judulSesiAktif.value || potongJudul(pesanValid[0]?.teks || 'Konsultasi Waris')
   try {
     const { ok, status, data } = await panggilApi('/api/riwayat', {
       method: 'POST',
       body: JSON.stringify({
         id: sesiAktifId.value,
         judul,
-        pesan: daftarPesan.map(ringkasPesan),
+        pesan: pesanValid.map(ringkasPesan),
       }),
     })
     if (status === 401) return sesiHabis()
@@ -100,15 +165,15 @@ async function simpanSesiSekarang() {
     if (!sesiAktifId.value) {
       sesiAktifId.value = data.id
       judulSesiAktif.value = judul
-      daftarRiwayat.unshift({ id: data.id, judul, waktu: Date.now(), jumlah: daftarPesan.length })
+      daftarRiwayat.unshift({ id: data.id, judul, waktu: Date.now(), jumlah: pesanValid.length })
     } else {
       const item = daftarRiwayat.find((r) => r.id === sesiAktifId.value)
       if (item) {
         item.waktu = Date.now()
-        item.jumlah = daftarPesan.length
+        item.jumlah = pesanValid.length
       }
     }
-    sesiTersimpan[sesiAktifId.value] = daftarPesan.map(ringkasPesan)
+    sesiTersimpan[sesiAktifId.value] = pesanValid.map(ringkasPesan)
     galatRiwayat.value = ''
   } catch {
     galatRiwayat.value = 'Riwayat belum tersimpan ke server.'
@@ -156,6 +221,7 @@ const riwayatTampil = computed(() => {
 })
 
 const PESAN_SERVER_PUTUS = 'Koneksi ke server terputus. Silakan periksa internet Anda dan coba lagi.'
+const PESAN_TIMEOUT_CHAT = 'Permintaan konsultasi melebihi batas waktu. Silakan coba kirim ulang.'
 
 function potongJudul(teks) {
   const bersih = teks.replace(/\s+/g, ' ').trim()
@@ -179,72 +245,248 @@ onBeforeRouteLeave((to) => {
 })
 
 function ringkasRiwayat() {
-  return daftarPesan.slice(-10).map((p) => ({
-    peran: p.peran,
-    teks: p.teks,
-    hasil: p.hasil ?? null,
-    selesai: Boolean(p.hasil),
-  }))
+  return daftarPesan
+    .filter((p) => !p.streaming && !p.terputus && String(p.teks || '').trim())
+    .slice(-10)
+    .map((p) => ({
+      peran: p.peran === 'user' ? 'user' : 'bot',
+      teks: String(p.teks || '').slice(0, 1500),
+      hasil: Boolean(p.hasil),
+      selesai: Boolean(p.hasil || p.selesai),
+    }))
 }
 
 function pesanMockServer(alasan) {
   if (alasan === 'mesin-hitung') {
-    return 'Data keluarga sudah tercatat, namun mesin hitung di server sedang dalam pemeliharaan. Coba beberapa saat lagi.'
+    return 'Data keluarga sudah tercatat, namun layanan perhitungan sementara sedang sibuk. Silakan coba lagi sebentar.'
   }
-  return 'Balasan ini dibuat dalam mode cadangan offline (simulasi edukasi).'
+  return 'Jawaban cadangan otomatis ditampilkan karena layanan AI utama sedang sibuk.'
+}
+
+function hentikanJawaban() {
+  if (!kendaliChatAktif) return
+  dibatalkanPengguna = true
+  kendaliChatAktif.abort()
+}
+
+function terapkanPayloadSelesai(bubbleBot, data, isi) {
+  const teksFinal =
+    typeof data?.balas === 'string' && data.balas.trim()
+      ? data.balas.trim()
+      : bubbleBot.teks || 'Maaf, saya belum mendapat jawaban. Silakan coba ulangi.'
+  const mock = data?.dipakaiMock === true
+
+  bubbleBot.teks = teksFinal
+  bubbleBot.tanya_lanjutan = Array.isArray(data?.tanya_lanjutan) ? data.tanya_lanjutan : []
+  bubbleBot.data_saat_ini = data?.data_saat_ini ?? null
+  bubbleBot.tampilkan_formulir = data?.tampilkan_formulir === true
+  bubbleBot.selesai = Boolean(data?.selesai)
+  bubbleBot.mode = data?.mode ?? null
+  bubbleBot.hasil = data?.hasil ?? bubbleBot.hasil ?? null
+  bubbleBot.sumber = data?.sumber ?? null
+  bubbleBot.disclaimer = data?.disclaimer ?? null
+  bubbleBot.mock = mock
+  bubbleBot.streaming = false
+  bubbleBot.terputus = false
+
+  if (mock) {
+    galatApi.value = pesanMockServer(data?.alasanMock)
+    teksGagal.value = isi
+  }
 }
 
 async function mintaJawaban(isi) {
+  if (sedangMengetik.value || kendaliChatAktif) return
   galatApi.value = ''
   teksGagal.value = ''
   sedangMengetik.value = true
-  gulirBawah()
+  sedangStream.value = false
+  statusStream.value = 'Menghubungkan ke asisten AI...'
+  dibatalkanPengguna = false
+  gulirBawah(true)
+
+  const kendali = new AbortController()
+  kendaliChatAktif = kendali
+  let karenaTimeout = false
+  const batas = setTimeout(() => {
+    karenaTimeout = true
+    kendali.abort()
+  }, BATAS_WAKTU_CHAT_MS)
+
+  let bubbleStream = null
+  const pastikanBubbleBot = () => {
+    if (!bubbleStream) {
+      bubbleStream = reactive({
+        id: ++idCounter,
+        peran: 'bot',
+        dilapor: false,
+        teks: '',
+        tanya_lanjutan: [],
+        data_saat_ini: null,
+        tampilkan_formulir: false,
+        selesai: false,
+        mode: null,
+        hasil: null,
+        sumber: null,
+        disclaimer: null,
+        mock: false,
+        streaming: true,
+        terputus: false,
+      })
+      daftarPesan.push(bubbleStream)
+    }
+    return bubbleStream
+  }
+
   try {
     const sudahAdaHasil = daftarPesan.some((p) => Boolean(p.hasil))
     const res = await fetch('/api/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+        ...headerAuth(),
+      },
       body: JSON.stringify({
         pesan: isi,
         riwayat: ringkasRiwayat(),
         selesai: sudahAdaHasil,
+        stream: true,
       }),
+      signal: kendali.signal,
     })
-    if (!res.ok) throw new Error('HTTP ' + res.status)
-    const data = await res.json()
-    const teks = data.balas || 'Maaf, saya tidak mendapat jawaban. Silakan ulangi.'
-    const mock = data.dipakaiMock === true
-    daftarPesan.push({
-      id: ++idCounter,
-      peran: 'bot',
-      dilapor: false,
-      teks,
-      tanya_lanjutan: Array.isArray(data.tanya_lanjutan) ? data.tanya_lanjutan : [],
-      data_saat_ini: data.data_saat_ini ?? null,
-      selesai: Boolean(data.selesai),
-      mode: data.mode ?? null,
-      hasil: data.hasil ?? null,
-      sumber: data.sumber,
-      disclaimer: data.disclaimer,
-      ...(mock ? { mock: true } : {}),
-    })
-    if (mock) {
-      galatApi.value = pesanMockServer(data.alasanMock)
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 429) {
+        const detik = Number(data.retryAfterSeconds)
+        galatApi.value =
+          data.error ||
+          (Number.isFinite(detik) && detik > 0
+            ? `Terlalu banyak permintaan konsultasi. Silakan tunggu ${detik} detik.`
+            : 'Terlalu banyak permintaan konsultasi. Silakan tunggu beberapa saat.')
+      } else if (res.status === 400 || res.status === 413 || res.status === 503) {
+        galatApi.value = data.error || PESAN_SERVER_PUTUS
+      } else {
+        galatApi.value = PESAN_SERVER_PUTUS
+      }
       teksGagal.value = isi
+      return
     }
-  } catch {
-    galatApi.value = PESAN_SERVER_PUTUS
+
+    const tipeKonten = String(res.headers.get('content-type') || '').toLowerCase()
+    if (tipeKonten.includes('text/event-stream')) {
+      const hasilBaca = await bacaStreamChat(res, {
+        onStatus(info) {
+          if (info?.pesan) statusStream.value = info.pesan
+        },
+        onHasil(info) {
+          if (!info?.hasil) return
+          const target = pastikanBubbleBot()
+          target.hasil = info.hasil
+          sedangStream.value = true
+          gulirBawah()
+        },
+        onDelta(info) {
+          const potongan = typeof info?.teks === 'string' ? info.teks : ''
+          if (!potongan) return
+          const target = pastikanBubbleBot()
+          target.teks += potongan
+          sedangStream.value = true
+          statusStream.value = 'Menuliskan jawaban...'
+          gulirBawah()
+        },
+        onDone(data) {
+          const target = pastikanBubbleBot()
+          terapkanPayloadSelesai(target, data, isi)
+          gulirBawah()
+        },
+        onError(info) {
+          if (bubbleStream) {
+            bubbleStream.streaming = false
+            if (bubbleStream.teks || bubbleStream.hasil) {
+              bubbleStream.terputus = true
+              if (info?.hasil && !bubbleStream.hasil) bubbleStream.hasil = info.hasil
+            } else {
+              const idx = daftarPesan.indexOf(bubbleStream)
+              if (idx !== -1) daftarPesan.splice(idx, 1)
+            }
+          }
+          galatApi.value =
+            info?.error || 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.'
+          teksGagal.value = isi
+        },
+      })
+
+      if (!hasilBaca.selesai && !hasilBaca.error && !dibatalkanPengguna) {
+        if (bubbleStream) {
+          bubbleStream.streaming = false
+          if (bubbleStream.teks || bubbleStream.hasil) {
+            bubbleStream.terputus = true
+          } else {
+            const idx = daftarPesan.indexOf(bubbleStream)
+            if (idx !== -1) daftarPesan.splice(idx, 1)
+          }
+        }
+        galatApi.value = 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.'
+        teksGagal.value = isi
+      }
+      return
+    }
+
+    // Fallback aman apabila backend mengembalikan JSON utuh (non-stream)
+    const data = await res.json().catch(() => ({}))
+    const target = pastikanBubbleBot()
+    terapkanPayloadSelesai(target, data, isi)
+  } catch (err) {
+    if (dibatalkanPengguna) {
+      if (bubbleStream) {
+        bubbleStream.streaming = false
+        if (!bubbleStream.teks.trim() && !bubbleStream.hasil) {
+          const idx = daftarPesan.indexOf(bubbleStream)
+          if (idx !== -1) daftarPesan.splice(idx, 1)
+        }
+      }
+      return
+    }
+
+    if (bubbleStream) {
+      bubbleStream.streaming = false
+      if (bubbleStream.teks.trim() || bubbleStream.hasil) {
+        bubbleStream.terputus = true
+      } else {
+        const idx = daftarPesan.indexOf(bubbleStream)
+        if (idx !== -1) daftarPesan.splice(idx, 1)
+      }
+    }
+
+    if (karenaTimeout || err?.name === 'AbortError') {
+      galatApi.value = PESAN_TIMEOUT_CHAT
+    } else {
+      galatApi.value = PESAN_SERVER_PUTUS
+    }
     teksGagal.value = isi
   } finally {
+    clearTimeout(batas)
+    if (kendaliChatAktif === kendali) kendaliChatAktif = null
+    if (bubbleStream) bubbleStream.streaming = false
+    dibatalkanPengguna = false
     sedangMengetik.value = false
+    sedangStream.value = false
+    statusStream.value = ''
     gulirBawah()
     simpanSesiAktif()
   }
 }
 
 async function kirimPesan(teksLangsung = '') {
-  const isi = (teksLangsung || pesanBaru.value).trim()
-  if (!isi || sedangMengetik.value) return
+  const isi = String(teksLangsung || pesanBaru.value).trim()
+  if (!isi || sedangMengetik.value || kendaliChatAktif) return
+  if (isi.length > MAKS_PANJANG_PESAN_UI) {
+    galatApi.value = `Pesan konsultasi terlalu panjang (maksimal ${MAKS_PANJANG_PESAN_UI} karakter).`
+    return
+  }
 
   if (belumMulai.value && sudahMasuk.value) {
     sesiAktifId.value = null
@@ -255,7 +497,7 @@ async function kirimPesan(teksLangsung = '') {
   daftarPesan.push({ id: ++idCounter, peran: 'user', teks: isi })
   pesanBaru.value = ''
   autoResize()
-  gulirBawah()
+  gulirBawah(true)
   simpanSesiAktif()
   await mintaJawaban(isi)
 }
@@ -263,24 +505,40 @@ async function kirimPesan(teksLangsung = '') {
 function cobaUlang() {
   if (!teksGagal.value || sedangMengetik.value) return
   const terakhir = daftarPesan[daftarPesan.length - 1]
-  if (terakhir?.peran === 'bot' && terakhir.mock) daftarPesan.pop()
+  if (terakhir?.peran === 'bot' && (terakhir.mock || terakhir.terputus || !terakhir.teks)) {
+    daftarPesan.pop()
+  }
   mintaJawaban(teksGagal.value)
 }
 
 async function laporkan(id) {
   const b = daftarPesan.find((p) => p.id === id)
   if (!b) return
-  const sebelumnya = b.dilapor
-  b.dilapor = !sebelumnya
-  if (!sudahMasuk.value) return
+  if (!sudahMasuk.value) {
+    galatRiwayat.value = 'Silakan masuk ke akun WarisMu terlebih dahulu untuk melaporkan jawaban AI.'
+    return
+  }
+  if (b.dilapor) return
 
+  const payloadLaporan = {
+    alasan: `Jawaban nomor ${daftarPesan.indexOf(b) + 1}: ${b.teks.slice(0, 200)}`,
+    ...(typeof sesiAktifId.value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sesiAktifId.value)
+      ? { sessionId: sesiAktifId.value }
+      : {}),
+  }
+
+  b.dilapor = true
   const { ok, status } = await panggilApi('/api/laporan', {
     method: 'POST',
-    body: JSON.stringify({ alasan: `Jawaban nomor ${daftarPesan.indexOf(b) + 1}: ${b.teks.slice(0, 200)}` }),
+    body: JSON.stringify(payloadLaporan),
   })
-  if (status === 401) return sesiHabis()
+  if (status === 401) {
+    b.dilapor = false
+    return sesiHabis()
+  }
   if (!ok) {
-    b.dilapor = sebelumnya
+    b.dilapor = false
     galatRiwayat.value = 'Laporan gagal dikirim ke server. Coba lagi.'
     return
   }
@@ -288,9 +546,14 @@ async function laporkan(id) {
   simpanSesiAktif()
 }
 
-function gulirBawah() {
+function gulirBawah(paksa = false) {
   nextTick(() => {
-    if (areaPesan.value) areaPesan.value.scrollTop = areaPesan.value.scrollHeight
+    const el = areaPesan.value
+    if (!el) return
+    const dekatBawah = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+    if (paksa || dekatBawah) {
+      el.scrollTop = el.scrollHeight
+    }
   })
 }
 
@@ -316,7 +579,9 @@ function saatEscape(e) {
 
 onMounted(() => {
   window.addEventListener('keydown', saatEscape)
+  window.addEventListener('warismu:auth-changed', sinkronStatusAuth)
   muatRiwayatServer()
+  cobaMigrasiTertunda()
 
   // Periksa apakah ada prefill konsultasi dari kalkulator
   try {
@@ -331,13 +596,21 @@ onMounted(() => {
   }
 })
 
-onUnmounted(() => window.removeEventListener('keydown', saatEscape))
+onUnmounted(() => {
+  if (kendaliChatAktif) {
+    kendaliChatAktif.abort()
+    kendaliChatAktif = null
+  }
+  window.removeEventListener('keydown', saatEscape)
+  window.removeEventListener('warismu:auth-changed', sinkronStatusAuth)
+})
 
 function tutupDrawerKecil() {
   if (window.matchMedia('(max-width: 767px)').matches) sidebarTerbuka.value = false
 }
 
 function sesiBaru(tutupSesi = true) {
+  if (kendaliChatAktif) hentikanJawaban()
   if (tutupSesi) akhiriSesi()
   daftarPesan.splice(0)
   sesiAktifId.value = null
@@ -349,6 +622,7 @@ function sesiBaru(tutupSesi = true) {
 }
 
 function pilihRiwayat(r) {
+  if (kendaliChatAktif) hentikanJawaban()
   akhiriSesi()
   sesiAktifId.value = r.id
   judulSesiAktif.value = r.judul
@@ -366,7 +640,7 @@ function pilihRiwayat(r) {
       teks: `Sesi "${r.judul}" tersimpan di akunmu.`,
     })
   }
-  gulirBawah()
+  gulirBawah(true)
 }
 
 async function hapusSemua() {
@@ -428,19 +702,19 @@ async function hapusSemua() {
         <BrandLogo class="w-8 h-8 sm:w-9 sm:h-9" />
 
         <div class="min-w-0">
-          <p class="font-display font-bold leading-tight truncate text-forest-950 text-sm sm:text-base">
+          <h1 class="font-display font-bold leading-tight truncate text-forest-950 text-sm sm:text-base">
             Konsultasi Waris AI
-          </p>
+          </h1>
           <p
             v-if="sedangMengetik"
-            class="text-xs font-semibold flex items-center gap-1.5 text-forest-700"
+            class="text-xs font-semibold flex items-center gap-1.5 text-forest-700 truncate"
             role="status"
           >
-            <span class="w-2 h-2 rounded-full bg-forest-600 animate-pulse"></span>
-            WarisMu sedang menyiapkan jawaban…
+            <span class="w-2 h-2 rounded-full bg-forest-600 animate-pulse shrink-0"></span>
+            <span class="truncate">{{ statusStream || 'Sedang menyiapkan jawaban...' }}</span>
           </p>
-          <p v-else class="text-[11px] text-ink-500 font-medium">
-            Percakapan Berdasar Syariat Faraid
+          <p v-else class="text-[11px] text-ink-500 font-medium truncate">
+            Tanya hukum waris atau ceritakan kasus keluarga
           </p>
         </div>
 
@@ -450,8 +724,8 @@ async function hapusSemua() {
             to="/kalkulator"
             class="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-forest-900/15 text-forest-900 text-xs font-bold hover:bg-forest-50 transition-colors"
           >
-            <i class="fa-solid fa-calculator text-xs"></i>
-            <span>Form Kalkulator</span>
+            <i class="fa-solid fa-calculator text-xs" aria-hidden="true"></i>
+            <span>Kalkulator Faraid</span>
           </RouterLink>
 
           <button
@@ -483,22 +757,60 @@ async function hapusSemua() {
         </button>
       </div>
 
-      <!-- EMPTY STATE: Sapaan Tenang + Input di Tengah -->
+      <!-- State ERROR Riwayat / Sinkronisasi Akun (M-09 & M-10) -->
+      <div
+        v-if="galatRiwayat"
+        data-testid="galat-riwayat"
+        class="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-dalil-300 bg-dalil-50 px-4 py-2.5 text-xs font-bold text-dalil-900"
+        role="alert"
+      >
+        <i class="fa-solid fa-circle-exclamation text-dalil-700 shrink-0"></i>
+        <span class="flex-1 min-w-[12rem]">{{ galatRiwayat }}</span>
+        <button
+          v-if="migrasiTertunda && sudahMasuk"
+          type="button"
+          :disabled="sedangMigrasiUlang"
+          class="h-8 px-3 rounded-lg bg-forest-900 text-white font-bold hover:bg-forest-800 active:scale-95 transition-all disabled:opacity-50"
+          @click="cobaMigrasiTertunda"
+        >
+          <i v-if="sedangMigrasiUlang" class="fa-solid fa-circle-notch fa-spin mr-1.5 text-xs"></i>
+          <i v-else class="fa-solid fa-cloud-arrow-up mr-1.5 text-xs"></i>
+          <span>{{ sedangMigrasiUlang ? 'Menyimpan…' : 'Coba Simpan Ulang' }}</span>
+        </button>
+        <button
+          v-else-if="sudahMasuk"
+          type="button"
+          class="h-8 px-3 rounded-lg border border-forest-900/20 bg-white text-forest-900 font-bold hover:bg-forest-50 transition-all"
+          @click="muatRiwayatServer"
+        >
+          <i class="fa-solid fa-rotate-right mr-1.5 text-xs"></i>Muat Ulang
+        </button>
+        <button
+          type="button"
+          aria-label="Tutup peringatan riwayat"
+          class="w-7 h-7 grid place-items-center rounded-lg text-dalil-700 hover:bg-dalil-100 transition-colors"
+          @click="galatRiwayat = ''"
+        >
+          <i class="fa-solid fa-xmark text-xs"></i>
+        </button>
+      </div>
+
+      <!-- EMPTY STATE: Sapaan Tenang & Input di Tengah (Sesuai Referensi Gambar 5) -->
       <div
         v-if="belumMulai && !sedangMengetik"
         class="flex-1 overflow-y-auto px-4 sm:px-6 py-8 flex flex-col"
       >
         <div class="my-auto flex flex-col items-center max-w-2xl mx-auto w-full text-center">
           <BrandLogo class="w-14 h-14 mb-4 shrink-0" />
-          <h2 class="font-display font-bold text-2xl sm:text-3xl text-forest-950 leading-tight">
+          <h2 class="font-display font-bold text-2xl sm:text-4xl text-forest-950 leading-tight max-w-xl">
             Assalamualaikum. Ada yang bisa WarisMu bantu seputar pembagian waris?
           </h2>
-          <p class="text-sm text-ink-600 mt-2 max-w-lg leading-relaxed">
+          <p class="text-sm sm:text-base text-ink-600 mt-3 max-w-lg leading-relaxed">
             Ceritakan kondisi keluarga Anda secara bebas dalam bahasa sehari-hari, atau tanyakan hal seputar hukum waris Islam.
           </p>
 
           <!-- Central Input Area -->
-          <div class="w-full mt-7">
+          <div class="w-full mt-8">
             <div
               class="flex items-end gap-2 bg-white border border-forest-900/20 rounded-2xl p-2 pl-4 shadow-card focus-within:ring-2 focus-within:ring-forest-900/30 transition-all"
             >
@@ -506,7 +818,8 @@ async function hapusSemua() {
                 ref="inputRef"
                 v-model="pesanBaru"
                 rows="1"
-                placeholder="Ceritakan kondisi keluarga atau tanyakan hukum waris…"
+                maxlength="2000"
+                placeholder="Ceritakan kondisi keluarga atau tanyakan hukum waris..."
                 class="flex-1 min-w-0 bg-transparent resize-none outline-none text-sm py-2.5 max-h-32 text-ink-900 placeholder:text-ink-400"
                 @input="autoResize"
                 @keydown.enter.exact.prevent="kirimPesan()"
@@ -523,10 +836,11 @@ async function hapusSemua() {
                 "
                 @click="kirimPesan()"
               >
-                <i class="fa-solid fa-arrow-up text-sm"></i>
+                <i class="fa-solid fa-arrow-up text-sm" aria-hidden="true"></i>
               </button>
             </div>
-            <p class="text-[11px] text-ink-500 mt-2.5 leading-relaxed">
+
+            <p class="text-[11px] text-ink-500 mt-3 leading-relaxed max-w-xl mx-auto">
               Hasil simulasi bersifat edukatif berdasarkan hukum faraid &amp; KHI, bukan fatwa atau putusan hukum resmi. Konsultasikan ke ahli faraid atau Pengadilan Agama.
             </p>
           </div>
@@ -545,14 +859,16 @@ async function hapusSemua() {
             @kirim-lanjut="kirimPesan"
           />
 
-          <!-- Typing indicator -->
-          <div v-if="sedangMengetik" class="flex justify-start gap-3" role="status">
+          <!-- Indikator tunggu sebelum potongan jawaban pertama tiba -->
+          <div v-if="sedangMengetik && !sedangStream" class="flex justify-start gap-3" role="status">
             <BrandLogo class="w-8 h-8 shrink-0 mt-1" />
             <div class="bg-white border border-forest-900/10 rounded-2xl rounded-tl-sm px-5 py-3.5 shadow-card flex items-center gap-2">
               <span class="w-2 h-2 rounded-full bg-forest-700 animate-bounce" style="animation-delay: 0ms"></span>
               <span class="w-2 h-2 rounded-full bg-forest-700 animate-bounce" style="animation-delay: 150ms"></span>
               <span class="w-2 h-2 rounded-full bg-forest-700 animate-bounce" style="animation-delay: 300ms"></span>
-              <span class="text-xs text-ink-500 font-medium ml-1">WarisMu sedang menelaah…</span>
+              <span class="text-xs text-ink-600 font-medium ml-1">
+                {{ statusStream || 'Sedang menyiapkan jawaban...' }}
+              </span>
             </div>
           </div>
         </div>
@@ -566,12 +882,27 @@ async function hapusSemua() {
               ref="inputRef"
               v-model="pesanBaru"
               rows="1"
-              placeholder="Ketik tanggapan atau pertanyaan lanjutan…"
+              maxlength="2000"
+              placeholder="Ketik tanggapan atau pertanyaan lanjutan..."
               class="flex-1 min-w-0 bg-transparent resize-none outline-none text-sm py-2 max-h-32 text-ink-900 placeholder:text-ink-400"
               @input="autoResize"
               @keydown.enter.exact.prevent="kirimPesan()"
             ></textarea>
+
             <button
+              v-if="sedangMengetik"
+              type="button"
+              data-testid="tombol-hentikan-chat"
+              aria-label="Hentikan jawaban AI"
+              class="h-10 px-3.5 shrink-0 rounded-xl inline-flex items-center gap-1.5 bg-danger-soft text-danger border border-danger/25 text-xs font-bold hover:bg-danger hover:text-white active:scale-95 transition-all"
+              @click="hentikanJawaban"
+            >
+              <i class="fa-solid fa-stop text-[10px]"></i>
+              <span>Hentikan</span>
+            </button>
+
+            <button
+              v-else
               type="button"
               aria-label="Kirim pesan"
               :disabled="kirimNonaktif"
@@ -607,9 +938,9 @@ async function hapusSemua() {
           <span class="w-12 h-12 rounded-xl bg-danger-soft text-danger grid place-items-center text-xl mb-4">
             <i class="fa-solid fa-trash-can"></i>
           </span>
-          <h3 id="judul-hapus" class="font-display font-bold text-xl text-ink-900">
+          <h2 id="judul-hapus" class="font-display font-bold text-xl text-ink-900">
             Hapus Semua Riwayat Percakapan?
-          </h3>
+          </h2>
           <p class="text-xs sm:text-sm text-ink-600 leading-relaxed mt-2">
             Seluruh riwayat konsultasi yang tersimpan akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.
           </p>

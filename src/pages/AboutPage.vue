@@ -145,18 +145,20 @@ const latarBelakang = [
             Gunakan kalkulator mandiri atau ceritakan situasimu ke asisten AI WarisMu sekarang.
           </p>
         </div>
-        <div class="flex items-center gap-3 shrink-0">
-          <RouterLink
-            to="/kalkulator"
-            class="px-5 py-2.5 rounded-xl bg-forest-900 text-white font-bold text-xs hover:bg-forest-800 transition-all shadow-subtle active:scale-95"
-          >
-            Buka Kalkulator
-          </RouterLink>
+        <div class="flex flex-wrap items-center gap-3 shrink-0">
           <RouterLink
             to="/chat"
-            class="px-5 py-2.5 rounded-xl border border-forest-900/20 bg-white text-forest-900 font-bold text-xs hover:bg-forest-100 transition-all"
+            data-testid="about-cta-ai"
+            class="px-5 py-2.5 rounded-xl bg-forest-900 text-white font-bold text-xs hover:bg-forest-800 transition-all shadow-subtle active:scale-95"
           >
             Konsultasi AI
+          </RouterLink>
+          <RouterLink
+            to="/kalkulator"
+            data-testid="about-cta-kalkulator"
+            class="px-5 py-2.5 rounded-xl border border-forest-900/20 bg-white text-forest-900 font-bold text-xs hover:bg-forest-100 transition-all"
+          >
+            Buka Kalkulator Faraid
           </RouterLink>
         </div>
       </div>

@@ -3,20 +3,56 @@
 -- Jalankan skrip ini di Supabase SQL Editor. Aman dijalankan berulang (Idempotent).
 -- ============================================================================
 
--- 1. Perluasan Tabel D1: users
-ALTER TABLE users
-  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending_verification',
-  ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+-- 1. Perluasan Tabel D1: users (Benar-benar Idempotent & aman dijalankan berulang)
+-- Backfill akun legacy HANYA berjalan satu kali apabila kolom `email_verified_at`
+-- belum ada sebelumnya. Dengan demikian, eksekusi ulang migrasi ini TIDAK PERNAH
+-- mengubah akun baru berstatus `pending_verification` atau `suspended` menjadi `active`.
+DO $$
+DECLARE
+  v_butuh_backfill_legacy BOOLEAN := FALSE;
+BEGIN
+  SELECT NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'users'
+      AND column_name = 'email_verified_at'
+  ) INTO v_butuh_backfill_legacy;
 
--- Backfill: Aktifkan seluruh akun lama yang sudah terdaftar sebelum migrasi ini
-UPDATE users
-SET status = 'active',
-    email_verified_at = COALESCE(email_verified_at, created_at, now())
-WHERE email_verified_at IS NULL;
+  ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending_verification',
+    ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+
+  -- Backfill sekali saja untuk akun lama yang sudah eksis sebelum kolom verifikasi ditambahkan
+  IF v_butuh_backfill_legacy THEN
+    UPDATE users
+    SET status = 'active',
+        email_verified_at = COALESCE(email_verified_at, created_at, now())
+    WHERE email_verified_at IS NULL
+      AND status = 'pending_verification';
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));
 CREATE INDEX IF NOT EXISTS idx_users_status ON users (status);
+
+-- Jamin keunikan email case-insensitive pada tingkat DB secara aman tanpa menghapus data.
+-- Jika terdapat duplikat legacy berbeda kapitalisasi, migrasi tetap aman & mencetak NOTICE.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT lower(email)
+    FROM users
+    GROUP BY lower(email)
+    HAVING count(*) > 1
+  ) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower_unique
+      ON users (lower(email));
+  ELSE
+    RAISE NOTICE 'Indeks unik idx_users_email_lower_unique dilewati: ditemukan duplikat email berbeda kapitalisasi yang perlu ditinjau manual.';
+  END IF;
+END $$;
 
 -- 2. Tabel Sesi Perangkat & Refresh Token (auth_sessions)
 -- Catatan: Tabel `sessions` (D2) tetap dipakai khusus untuk riwayat konsultasi chat.

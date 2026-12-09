@@ -44,9 +44,10 @@ function buatSimulatorDb(opsi = {}) {
 
     if (q.includes('auth_rate_limits')) throw new Error('USE_MEMORY_RATE_LIMIT')
 
-    if (q.startsWith('SELECT') && q.includes('FROM users WHERE email = $1')) {
+    if (q.startsWith('SELECT') && q.includes('FROM users WHERE lower(email) = $1')) {
+      const target = String(params[0] ?? '').toLowerCase()
       for (const u of users.values()) {
-        if (u.email === params[0]) return { rowCount: 1, rows: [{ ...u }] }
+        if (String(u.email ?? '').toLowerCase() === target) return { rowCount: 1, rows: [{ ...u }] }
       }
       return { rowCount: 0, rows: [] }
     }
@@ -70,11 +71,11 @@ function buatSimulatorDb(opsi = {}) {
 
     if (q.startsWith("UPDATE users SET status = 'active'")) {
       const u = users.get(params[0])
-      if (!u) return { rowCount: 0, rows: [] }
+      if (!u || u.status === 'suspended') return { rowCount: 0, rows: [] }
       u.status = 'active'
       u.email_verified_at = u.email_verified_at || new Date().toISOString()
       u.updated_at = new Date().toISOString()
-      return { rowCount: 1, rows: [u] }
+      return { rowCount: 1, rows: [{ id: u.id }] }
     }
 
     if (q.startsWith('UPDATE users SET password_hash = $2')) {
@@ -104,10 +105,23 @@ function buatSimulatorDb(opsi = {}) {
       return { rowCount: 1, rows: [row] }
     }
 
-    if (q.includes('FROM auth_tokens WHERE token_hash = $1')) {
+    if (q.startsWith('SELECT') && q.includes('FROM users WHERE id = $1')) {
+      const u = users.get(params[0])
+      return u ? { rowCount: 1, rows: [{ ...u }] } : { rowCount: 0, rows: [] }
+    }
+
+    if (q.includes('FROM auth_tokens') && q.includes('token_hash = $1')) {
       const purpose = q.includes("'email_verification'") ? 'email_verification' : 'password_reset'
       for (const t of authTokens.values()) {
         if (t.token_hash === params[0] && t.purpose === purpose) {
+          if (q.includes('JOIN users')) {
+            const u = users.get(t.user_id)
+            if (!u) return { rowCount: 0, rows: [] }
+            return {
+              rowCount: 1,
+              rows: [{ ...t, status: u.status, email_verified_at: u.email_verified_at }],
+            }
+          }
           return { rowCount: 1, rows: [{ ...t }] }
         }
       }
@@ -498,7 +512,7 @@ test('FP-12: Rate limiting bekerja pada forgot-password (cooldown & IP) dan rese
   assert.equal(rKe6.data.code, 'RATE_LIMITED')
 })
 
-test('FP-13 & FP-14: Email provider berhasil (Brevo/Resend + HTTPS prod) & gagal/kosong TANPA Console Fallback atau kebocoran token', async () => {
+test('FP-13 & FP-14: Email Google Apps Script berhasil (HTTPS prod) & gagal/kosong TANPA Console Fallback atau kebocoran token', async () => {
   const envBackup = { ...process.env }
   const fetchAsli = globalThis.fetch
   const logAsli = console.log
@@ -516,17 +530,17 @@ test('FP-13 & FP-14: Email provider berhasil (Brevo/Resend + HTTPS prod) & gagal
     process.env.APP_BASE_URL = 'http://localhost:5173'
     assert.equal(urlDasarAplikasi({}), 'http://localhost:5173')
 
-    // FP-13: Brevo mock berhasil & mengirim tautan HTTPS /#/reset-password?token=...
+    // FP-13: Google Apps Script mock berhasil & mengirim payload bertanda tangan HMAC
     process.env.APP_BASE_URL = 'https://warismu.example.id'
-    process.env.EMAIL_PROVIDER = 'brevo'
-    process.env.BREVO_API_KEY = 'xkeysib-mock-key'
-    delete process.env.RESEND_API_KEY
+    process.env.EMAIL_PROVIDER = 'google_apps_script'
+    process.env.GOOGLE_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbFpTestWarisMu/exec'
+    process.env.GOOGLE_APPS_SCRIPT_SECRET = 'rahasia-fp13-gas-warismu-minimal-32-karakter-2026'
 
     let payloadTerkirim = null
     globalThis.fetch = async (url, init) => {
-      assert.equal(url, 'https://api.brevo.com/v3/smtp/email')
+      assert.equal(url, 'https://script.google.com/macros/s/AKfycbFpTestWarisMu/exec')
       payloadTerkirim = JSON.parse(init.body)
-      return new Response(JSON.stringify({ messageId: '<msg-123>' }), { status: 201 })
+      return new Response(JSON.stringify({ ok: true, messageId: 'gas-msg-123' }), { status: 200 })
     }
 
     const tokenRahasia = 'f'.repeat(64)
@@ -536,9 +550,11 @@ test('FP-13 & FP-14: Email provider berhasil (Brevo/Resend + HTTPS prod) & gagal
       token: tokenRahasia,
     })
     assert.equal(hasilOk.ok, true)
-    assert.equal(hasilOk.provider, 'brevo')
-    assert.ok(payloadTerkirim.htmlContent.includes(`https://warismu.example.id/#/reset-password?token=${tokenRahasia}`))
-    assert.ok(payloadTerkirim.textContent.includes('30 menit'))
+    assert.equal(hasilOk.provider, 'google_apps_script')
+    assert.equal(payloadTerkirim.type, 'password_reset')
+    assert.equal(payloadTerkirim.to, 'salma@gmail.com')
+    assert.equal(payloadTerkirim.token, tokenRahasia)
+    assert.equal(payloadTerkirim.ttlMinutes, 30)
 
     // FP-14a: Provider gagal HTTP 500 -> ok:false (TIDAK fallback ke console success!)
     globalThis.fetch = async () => new Response('Provider Down', { status: 500 })
@@ -548,17 +564,15 @@ test('FP-13 & FP-14: Email provider berhasil (Brevo/Resend + HTTPS prod) & gagal
       token: tokenRahasia,
     })
     assert.equal(hasilGagalHttp.ok, false)
-    assert.equal(hasilGagalHttp.code, 'BREVO_HTTP_ERROR')
+    assert.equal(hasilGagalHttp.code, 'EMAIL_PROVIDER_HTTP_ERROR')
 
-    // FP-14b: API key kosong -> ok:false EMAIL_PROVIDER_NOT_CONFIGURED (NO Console Fallback!)
-    delete process.env.BREVO_API_KEY
-    delete process.env.RESEND_API_KEY
+    // FP-14b: Secret kosong -> ok:false EMAIL_PROVIDER_NOT_CONFIGURED (NO Console Fallback!)
+    delete process.env.GOOGLE_APPS_SCRIPT_SECRET
     const hasilTanpaKey = await kirimEmailTransaksional({
+      type: 'password_reset',
       kepadaEmail: 'salma@gmail.com',
       kepadaNama: 'Salma',
-      subjek: 'Tes',
-      html: '<p>Tes</p>',
-      teks: 'Tes',
+      token: tokenRahasia,
     })
     assert.equal(hasilTanpaKey.ok, false)
     assert.equal(hasilTanpaKey.code, 'EMAIL_PROVIDER_NOT_CONFIGURED')
@@ -566,6 +580,10 @@ test('FP-13 & FP-14: Email provider berhasil (Brevo/Resend + HTTPS prod) & gagal
     // Pastikan TIDAK ADA raw token yang tercetak ke console.log atau console.error!
     const semuaLog = rekamanLog.join('\n')
     assert.equal(semuaLog.includes(tokenRahasia), false, 'Raw reset token dilarang keras muncul di log!')
+
+    // Pulihkan NODE_ENV sebelum menjalankan simulator DB in-memory (mode produksi menolak fallback memori rateLimit)
+    if (envBackup.NODE_ENV === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = envBackup.NODE_ENV
 
     // FP-14c: End-to-end forgot-password saat provider email gagal -> 503 & token langsung diinvalidasi
     bersihkanMemoriRateLimit()

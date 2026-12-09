@@ -22,7 +22,7 @@ const pesanKirimUlang = ref('')
 const cooldownDetik = ref(0)
 let timerCooldown = null
 
-const BATAS_WAKTU_API = 10_000
+const BATAS_WAKTU_API = 20_000
 const PESAN_KONEKSI = 'Gagal terhubung ke server. Coba lagi nanti.'
 const SANDI_KUAT = /^(?=.*[A-Za-z])(?=.*\d).{8,72}$/
 const EMAIL_VALID = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -57,8 +57,8 @@ async function daftar() {
   const namaBersih = nama.value.trim()
   const emailBersih = email.value.trim().toLowerCase()
 
-  if (namaBersih.length < 2 || !EMAIL_VALID.test(emailBersih)) {
-    galat.value = 'Silakan isi nama lengkap (min. 2 karakter) dan alamat email yang valid.'
+  if (namaBersih.length < 2 || namaBersih.length > 100 || !EMAIL_VALID.test(emailBersih)) {
+    galat.value = 'Silakan isi nama lengkap (2–100 karakter) dan alamat email yang valid.'
     return
   }
   if (!SANDI_KUAT.test(password.value)) {
@@ -128,12 +128,15 @@ async function kirimUlangVerifikasi() {
   galat.value = ''
   pesanKirimUlang.value = ''
   sedangKirimUlang.value = true
+  const kendali = new AbortController()
+  const batas = setTimeout(() => kendali.abort(), BATAS_WAKTU_API)
 
   try {
     const res = await fetch('/api/auth/resend-verification', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: emailTerdaftar.value }),
+      signal: kendali.signal,
     })
     const data = await res.json().catch(() => ({}))
 
@@ -152,6 +155,7 @@ async function kirimUlangVerifikasi() {
   } catch {
     galat.value = PESAN_KONEKSI
   } finally {
+    clearTimeout(batas)
     sedangKirimUlang.value = false
   }
 }
@@ -240,12 +244,6 @@ async function kirimUlangVerifikasi() {
           </p>
         </div>
 
-        <!-- Migration benefit note -->
-        <div class="mb-5 p-3 rounded-xl bg-forest-50 border border-forest-900/10 text-[11px] text-forest-800 flex items-center gap-2">
-          <i class="fa-solid fa-cloud-arrow-up text-forest-700"></i>
-          <span>Konsultasi yang sedang berjalan otomatis tersimpan saat Anda masuk setelah verifikasi.</span>
-        </div>
-
         <form class="space-y-4" @submit.prevent="daftar">
           <div>
             <label for="regNama" class="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1.5">
@@ -255,6 +253,7 @@ async function kirimUlangVerifikasi() {
               id="regNama"
               v-model="nama"
               type="text"
+              maxlength="100"
               placeholder="Contoh: Muhammad Ilham"
               autocomplete="name"
               class="w-full h-11 px-4 rounded-xl border border-forest-900/15 bg-canvas outline-none text-xs text-ink-900 focus:border-forest-800 focus:ring-2 focus:ring-forest-800/20 transition-all placeholder:text-ink-400"

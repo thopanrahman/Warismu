@@ -1,12 +1,16 @@
 <script setup>
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import BrandLogo from './BrandLogo.vue'
+import { pecahSegmenTeks } from '../lib/chatStream.js'
 
 const props = defineProps({
   bubble: { type: Object, required: true },
   interaktif: { type: Boolean, default: true },
 })
 const emit = defineEmits(['laporkan', 'kirim-lanjut'])
+
+const sedangStream = computed(() => props.bubble?.streaming === true)
+const segmenTeks = computed(() => pecahSegmenTeks(props.bubble?.teks || ''))
 
 const tersalin = ref(false)
 let timerSalin = null
@@ -55,16 +59,61 @@ watch(
   { immediate: true },
 )
 
+const sudahDiketahui = computed(() => {
+  const d = props.bubble?.data_saat_ini || {}
+  const aw = d.ahli_waris || {}
+  const sk = d.sudah_diketahui || {}
+  return {
+    pasangan: sk.pasangan === true || Number(aw.istri) > 0 || Number(aw.suami) > 0,
+    anak:
+      sk.anak === true ||
+      Number(aw.anak_laki_laki) > 0 ||
+      Number(aw.anak_perempuan) > 0,
+    orangTua: sk.orang_tua === true || Number(aw.ayah) > 0 || Number(aw.ibu) > 0,
+    harta: sk.harta === true || Number(d.harta_total) > 0,
+  }
+})
+
+const ringkasanSudahDiketahui = computed(() => {
+  const d = props.bubble?.data_saat_ini || {}
+  const aw = d.ahli_waris || {}
+  const item = []
+  if (Number(aw.istri) > 0) item.push(`${Number(aw.istri)} istri`)
+  else if (Number(aw.suami) > 0) item.push('suami')
+  if (Number(aw.anak_laki_laki) > 0) item.push(`${Number(aw.anak_laki_laki)} anak laki-laki`)
+  if (Number(aw.anak_perempuan) > 0) item.push(`${Number(aw.anak_perempuan)} anak perempuan`)
+  if (Number(aw.ayah) > 0) item.push('ayah kandung')
+  if (Number(aw.ibu) > 0) item.push('ibu kandung')
+  if (Number(d.harta_total) > 0) {
+    const juta = Math.round(Number(d.harta_total) / 1_000_000)
+    item.push(juta >= 1 ? `harta Rp ${juta} juta` : `harta Rp ${Number(d.harta_total).toLocaleString('id-ID')}`)
+  }
+  return item
+})
+
 const tampilKartuPelengkap = computed(() => {
+  const adaYangBelumLengkap =
+    !sudahDiketahui.value.pasangan ||
+    !sudahDiketahui.value.anak ||
+    !sudahDiketahui.value.orangTua ||
+    !sudahDiketahui.value.harta
+
   return (
     props.bubble.peran === 'bot' &&
+    props.bubble.tampilkan_formulir === true &&
+    adaYangBelumLengkap &&
+    !sedangStream.value &&
+    !props.bubble.terputus &&
     !props.bubble.hasil &&
     !props.bubble.selesai &&
-    props.bubble.mode !== 'qna'
+    props.bubble.mode !== 'qna' &&
+    props.bubble.mode !== 'out_of_scope' &&
+    props.bubble.mode !== 'mock'
   )
 })
 
 const daftarPertanyaanKlik = computed(() => {
+  if (sedangStream.value || props.bubble.terputus) return []
   if (!Array.isArray(props.bubble.tanya_lanjutan)) return []
   return props.bubble.tanya_lanjutan.filter((t) => typeof t === 'string' && t.trim())
 })
@@ -109,50 +158,58 @@ function pilihHartaCepat(juta) {
 const kalimatDataPelengkap = computed(() => {
   const bagian = []
 
-  // 1. Pasangan
-  if (formLanjutan.pasangan === 'istri') {
-    bagian.push(`meninggalkan ${formLanjutan.jumlahIstri} orang istri yang masih hidup`)
-  } else if (formLanjutan.pasangan === 'suami') {
-    bagian.push('meninggalkan suami yang masih hidup')
-  } else if (formLanjutan.pasangan === 'tidak_ada') {
-    bagian.push('tidak meninggalkan pasangan (suami/istri)')
-  }
-
-  // 2. Anak
-  if (formLanjutan.statusAnak === 'tidak_ada') {
-    bagian.push('tidak memiliki anak kandung')
-  } else if (formLanjutan.statusAnak === 'ada') {
-    const rincianAnak = []
-    if (formLanjutan.anakLaki > 0) rincianAnak.push(`${formLanjutan.anakLaki} anak laki-laki`)
-    if (formLanjutan.anakPerempuan > 0) rincianAnak.push(`${formLanjutan.anakPerempuan} anak perempuan`)
-    if (rincianAnak.length) {
-      bagian.push(`memiliki ${rincianAnak.join(' dan ')}`)
+  // 1. Pasangan (hanya kirim jika belum diketahui sebelumnya)
+  if (!sudahDiketahui.value.pasangan) {
+    if (formLanjutan.pasangan === 'istri') {
+      bagian.push(`meninggalkan ${formLanjutan.jumlahIstri} orang istri yang masih hidup`)
+    } else if (formLanjutan.pasangan === 'suami') {
+      bagian.push('meninggalkan suami yang masih hidup')
+    } else if (formLanjutan.pasangan === 'tidak_ada') {
+      bagian.push('tidak meninggalkan pasangan (suami/istri)')
     }
   }
 
-  // 3. Orang tua
-  if (formLanjutan.orangTua === 'keduanya') {
-    bagian.push('ayah dan ibu kandung masih hidup')
-  } else if (formLanjutan.orangTua === 'ibu') {
-    bagian.push('ibu kandung masih hidup (ayah sudah wafat)')
-  } else if (formLanjutan.orangTua === 'ayah') {
-    bagian.push('ayah kandung masih hidup (ibu sudah wafat)')
-  } else if (formLanjutan.orangTua === 'tidak_ada') {
-    bagian.push('ayah dan ibu kandung keduanya sudah wafat')
+  // 2. Anak (hanya kirim jika belum diketahui sebelumnya)
+  if (!sudahDiketahui.value.anak) {
+    if (formLanjutan.statusAnak === 'tidak_ada') {
+      bagian.push('tidak memiliki anak kandung')
+    } else if (formLanjutan.statusAnak === 'ada') {
+      const rincianAnak = []
+      if (formLanjutan.anakLaki > 0) rincianAnak.push(`${formLanjutan.anakLaki} anak laki-laki`)
+      if (formLanjutan.anakPerempuan > 0) rincianAnak.push(`${formLanjutan.anakPerempuan} anak perempuan`)
+      if (rincianAnak.length) {
+        bagian.push(`memiliki ${rincianAnak.join(' dan ')}`)
+      }
+    }
   }
 
-  // 4. Harta & Hutang
-  const angkaHarta = Number(String(formLanjutan.hartaJuta).replace(/[^\d.]/g, ''))
-  if (Number.isFinite(angkaHarta) && angkaHarta > 0) {
-    if (formLanjutan.statusHutang === 'ada') {
-      const angkaHutang = Number(String(formLanjutan.nominalHutangJuta).replace(/[^\d.]/g, '')) || 0
-      if (angkaHutang > 0) {
-        bagian.push(`total harta ${angkaHarta} juta rupiah dengan hutang/wasiat ${angkaHutang} juta rupiah`)
+  // 3. Orang tua (hanya kirim jika belum diketahui sebelumnya)
+  if (!sudahDiketahui.value.orangTua) {
+    if (formLanjutan.orangTua === 'keduanya') {
+      bagian.push('ayah dan ibu kandung masih hidup')
+    } else if (formLanjutan.orangTua === 'ibu') {
+      bagian.push('ibu kandung masih hidup (ayah sudah wafat)')
+    } else if (formLanjutan.orangTua === 'ayah') {
+      bagian.push('ayah kandung masih hidup (ibu sudah wafat)')
+    } else if (formLanjutan.orangTua === 'tidak_ada') {
+      bagian.push('ayah dan ibu kandung keduanya sudah wafat')
+    }
+  }
+
+  // 4. Harta & Hutang (hanya kirim jika belum diketahui sebelumnya)
+  if (!sudahDiketahui.value.harta) {
+    const angkaHarta = Number(String(formLanjutan.hartaJuta).replace(/[^\d.]/g, ''))
+    if (Number.isFinite(angkaHarta) && angkaHarta > 0) {
+      if (formLanjutan.statusHutang === 'ada') {
+        const angkaHutang = Number(String(formLanjutan.nominalHutangJuta).replace(/[^\d.]/g, '')) || 0
+        if (angkaHutang > 0) {
+          bagian.push(`total harta ${angkaHarta} juta rupiah dengan hutang/wasiat ${angkaHutang} juta rupiah`)
+        } else {
+          bagian.push(`total harta ${angkaHarta} juta rupiah`)
+        }
       } else {
-        bagian.push(`total harta ${angkaHarta} juta rupiah`)
+        bagian.push(`total harta bersih ${angkaHarta} juta rupiah tanpa hutang dan tanpa wasiat`)
       }
-    } else {
-      bagian.push(`total harta bersih ${angkaHarta} juta rupiah tanpa hutang dan tanpa wasiat`)
     }
   }
 
@@ -217,38 +274,82 @@ onUnmounted(() => clearTimeout(timerSalin))
   </div>
 
   <!-- Bubble BOT: Kiri, Clean White Card + Logo -->
-  <div v-else class="flex justify-start gap-3 my-3">
+  <div v-else class="flex justify-start gap-3 my-3" :data-streaming="sedangStream ? 'true' : 'false'">
     <BrandLogo class="w-8 h-8 sm:w-9 sm:h-9 shrink-0 mt-1" />
     <div
-      class="max-w-[94%] sm:max-w-[85%] bg-white text-ink-900 border border-forest-900/10 rounded-2xl rounded-tl-sm p-5 sm:p-6 shadow-card space-y-4"
+      class="max-w-[94%] sm:max-w-[85%] min-w-0 bg-white text-ink-900 border border-forest-900/10 rounded-2xl rounded-tl-sm p-4 sm:p-6 shadow-card space-y-4"
     >
-      <!-- Mode mock notice bila AI menggunakan fallback offline -->
+      <!-- Indikator aktif saat streaming nyata sedang berjalan -->
       <div
-        v-if="bubble.mock"
+        v-if="sedangStream"
+        data-testid="stream-status"
+        class="inline-flex items-center gap-2 rounded-lg bg-forest-50 border border-forest-900/15 px-3 py-1 text-[11px] font-bold text-forest-800"
+        role="status"
+      >
+        <span class="w-2 h-2 rounded-full bg-forest-600 animate-pulse"></span>
+        <span>Sedang menuliskan jawaban...</span>
+      </div>
+
+      <!-- Pemberitahuan bila aliran terputus di tengah -->
+      <div
+        v-else-if="bubble.terputus"
+        class="inline-flex items-center gap-2 rounded-lg bg-danger-soft border border-danger/25 px-3 py-1.5 text-xs font-bold text-danger"
+      >
+        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+        <span>Jawaban sempat terputus sebelum selesai</span>
+      </div>
+
+      <!-- Mode mock notice bila AI menggunakan fallback otomatis -->
+      <div
+        v-else-if="bubble.mock"
         class="inline-flex items-center gap-2 rounded-lg bg-dalil-50 border border-dalil-200 px-3 py-1.5 text-xs font-bold text-dalil-700"
       >
         <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-        <span>Mode tanggap cadangan lokal (simulasi edukasi)</span>
+        <span>Jawaban cadangan otomatis (layanan AI utama sedang sibuk)</span>
       </div>
 
       <!-- Teks Jawaban Naratif AI -->
-      <p class="text-sm text-ink-800 leading-relaxed whitespace-pre-line font-normal">
-        {{ bubble.teks }}
+      <p
+        v-if="bubble.teks || sedangStream"
+        data-testid="chat-bubble-teks"
+        class="text-sm text-ink-800 leading-relaxed whitespace-pre-line font-normal break-words"
+      >
+        <template v-for="(seg, i) in segmenTeks" :key="i">
+          <strong v-if="seg.tebal" class="font-bold text-ink-950">{{ seg.teks }}</strong>
+          <template v-else>{{ seg.teks }}</template>
+        </template>
+        <span
+          v-if="sedangStream"
+          data-testid="stream-cursor"
+          aria-hidden="true"
+          class="inline-block w-2 h-4 ml-0.5 align-middle bg-forest-700 animate-pulse rounded-[2px]"
+        ></span>
       </p>
 
-      <!-- KARTU INTERAKTIF PERTANYAAN LANJUTAN (MELENGKAPI DATA KELUARGA & HARTA) -->
-      <div v-if="tampilKartuPelengkap" class="pt-2 space-y-3">
+      <!-- KARTU INTERAKTIF PERTANYAAN LANJUTAN (HANYA MUNCUL SAAT USER MEMINTA SIMULASI & HANYA UNTUK DATA YANG BELUM LENGKAP) -->
+      <div v-if="tampilKartuPelengkap" data-testid="chat-form-pelengkap" class="pt-2 space-y-3">
+        <div
+          v-if="ringkasanSudahDiketahui.length"
+          data-testid="chat-data-tercatat"
+          class="p-3 rounded-xl bg-forest-50/80 border border-forest-900/15 text-xs text-forest-900"
+        >
+          <span class="font-bold">Sudah tercatat dari percakapan: </span>
+          <span>{{ ringkasanSudahDiketahui.join(', ') }}</span>
+        </div>
+
         <div class="flex items-center justify-between">
           <p class="text-xs font-bold text-forest-900 flex items-center gap-1.5">
-            <i class="fa-solid fa-hand-pointer text-forest-700"></i>
-            <span>Klik pilihan di bawah ini untuk melengkapi data dengan cepat:</span>
+            <i class="fa-solid fa-hand-pointer text-forest-700" aria-hidden="true"></i>
+            <span>Lengkapi data yang belum tersedia agar pembagian bisa langsung dihitung:</span>
           </p>
         </div>
 
-        <!-- Grid 2x2 Kartu Gaya Gambar 1 -->
+        <!-- Grid Kartu Pelengkap (hanya menampilkan bagian yang belum diketahui) -->
         <div class="grid sm:grid-cols-2 gap-3 text-left">
           <!-- Kartu 1: Status Pasangan (Istri / Suami) -->
           <div
+            v-if="!sudahDiketahui.pasangan"
+            data-testid="form-card-pasangan"
             class="p-4 rounded-xl border transition-all duration-200 shadow-subtle"
             :class="
               formLanjutan.pasangan
@@ -257,7 +358,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             "
           >
             <div class="flex items-center justify-between">
-              <p class="font-bold text-xs text-forest-900">1. Status Pasangan (Istri / Suami)</p>
+              <p class="font-bold text-xs text-forest-900">Status Pasangan (Istri / Suami)</p>
               <i
                 class="fa-solid text-xs transition-opacity"
                 :class="
@@ -338,6 +439,8 @@ onUnmounted(() => clearTimeout(timerSalin))
 
           <!-- Kartu 2: Jumlah Anak Kandung (Laki-laki & Perempuan) -->
           <div
+            v-if="!sudahDiketahui.anak"
+            data-testid="form-card-anak"
             class="p-4 rounded-xl border transition-all duration-200 shadow-subtle"
             :class="
               formLanjutan.statusAnak
@@ -346,7 +449,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             "
           >
             <div class="flex items-center justify-between">
-              <p class="font-bold text-xs text-forest-900">2. Anak Kandung (Laki-laki & Perempuan)</p>
+              <p class="font-bold text-xs text-forest-900">Anak Kandung (Laki-laki & Perempuan)</p>
               <i
                 class="fa-solid text-xs transition-opacity"
                 :class="
@@ -421,6 +524,8 @@ onUnmounted(() => clearTimeout(timerSalin))
 
           <!-- Kartu 3: Orang Tua Kandung (Ayah & Ibu) -->
           <div
+            v-if="!sudahDiketahui.orangTua"
+            data-testid="form-card-orang-tua"
             class="p-4 rounded-xl border transition-all duration-200 shadow-subtle"
             :class="
               formLanjutan.orangTua
@@ -429,7 +534,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             "
           >
             <div class="flex items-center justify-between">
-              <p class="font-bold text-xs text-forest-900">3. Orang Tua Pewaris (Ayah & Ibu)</p>
+              <p class="font-bold text-xs text-forest-900">Orang Tua Pewaris (Ayah & Ibu)</p>
               <i
                 class="fa-solid text-xs transition-opacity"
                 :class="
@@ -496,6 +601,8 @@ onUnmounted(() => clearTimeout(timerSalin))
 
           <!-- Kartu 4: Total Harta & Hutang / Wasiat -->
           <div
+            v-if="!sudahDiketahui.harta"
+            data-testid="form-card-harta"
             class="p-4 rounded-xl border transition-all duration-200 shadow-subtle"
             :class="
               formLanjutan.hartaJuta
@@ -504,7 +611,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             "
           >
             <div class="flex items-center justify-between">
-              <p class="font-bold text-xs text-forest-900">4. Total Harta & Kewajiban</p>
+              <p class="font-bold text-xs text-forest-900">Total Harta & Kewajiban</p>
               <i
                 class="fa-solid text-xs transition-opacity"
                 :class="
@@ -565,14 +672,14 @@ onUnmounted(() => clearTimeout(timerSalin))
         </div>
       </div>
 
-      <!-- KARTU PERTANYAAN LANJUTAN Q&A (Bisa Diklik Seperti Gambar 1) -->
+      <!-- KARTU PERTANYAAN TERKAIT Q&A -->
       <div
         v-else-if="daftarPertanyaanKlik.length"
         class="pt-2 space-y-2.5"
       >
         <p class="text-xs font-bold text-forest-900 flex items-center gap-1.5">
           <i class="fa-regular fa-compass text-forest-700"></i>
-          <span>Pertanyaan Lanjutan (Klik untuk menanyakan):</span>
+          <span>Pertanyaan Terkait (Klik untuk langsung bertanya):</span>
         </p>
         <div class="grid sm:grid-cols-2 gap-2.5 text-left">
           <button
@@ -583,7 +690,7 @@ onUnmounted(() => clearTimeout(timerSalin))
             @click="klikPertanyaanLanjutan(tanya)"
           >
             <p class="font-bold text-xs text-forest-900 group-hover:text-forest-700 flex items-center justify-between gap-2">
-              <span>Pertanyaan Lanjutan {{ idx + 1 }}</span>
+              <span>Topik {{ idx + 1 }}</span>
               <i class="fa-solid fa-arrow-right text-[10px] opacity-70 group-hover:opacity-100 transition-opacity"></i>
             </p>
             <p class="text-xs text-ink-700 mt-1 leading-relaxed">
@@ -599,26 +706,26 @@ onUnmounted(() => clearTimeout(timerSalin))
           <div class="rounded-xl border border-forest-900/15 overflow-hidden bg-canvas/50 p-4">
             <p class="text-xs font-bold uppercase tracking-wider text-forest-900 mb-3 flex items-center gap-2">
               <i class="fa-solid fa-calculator text-forest-700"></i>
-              {{ bubble.hasil.judul || 'Simulasi Perhitungan Faraid' }}
+              {{ bubble.hasil.judul || 'Rincian Pembagian Waris' }}
             </p>
 
             <div class="space-y-2">
               <div
                 v-for="b in bubble.hasil.bagian"
                 :key="b.nama"
-                class="flex items-center justify-between p-3 rounded-lg bg-white border border-forest-900/10 text-xs"
+                class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 p-3 rounded-lg bg-white border border-forest-900/10 text-xs"
               >
-                <div>
-                  <p class="font-bold text-ink-900">{{ b.nama }}</p>
-                  <p class="text-ink-500 font-mono text-[11px]">{{ b.porsi }}</p>
+                <div class="min-w-0">
+                  <p class="font-bold text-ink-900 break-words">{{ b.nama }}</p>
+                  <p class="text-ink-500 font-mono text-[11px] break-words">{{ b.porsi }}</p>
                 </div>
-                <p class="font-bold text-forest-900 font-mono text-sm whitespace-nowrap">
+                <p class="font-bold text-forest-900 font-mono tabular-nums text-sm break-words">
                   {{ b.nominal }}
                 </p>
               </div>
             </div>
 
-            <p v-if="bubble.hasil.catatan" class="mt-3 text-[11px] text-ink-500 italic">
+            <p v-if="bubble.hasil.catatan" class="mt-3 text-[11px] text-ink-500 italic leading-relaxed">
               {{ bubble.hasil.catatan }}
             </p>
           </div>
@@ -627,26 +734,29 @@ onUnmounted(() => clearTimeout(timerSalin))
 
       <!-- Sumber Hukum -->
       <div
-        v-if="bubble.sumber"
+        v-if="!sedangStream && bubble.sumber"
         class="text-xs text-ink-600 bg-forest-50/70 border border-forest-900/10 rounded-xl px-4 py-2.5 flex items-center gap-2.5"
       >
-        <i class="fa-solid fa-book-quran text-forest-700 text-sm"></i>
-        <span><strong>Dasar Hukum:</strong> {{ bubble.sumber }}</span>
+        <i class="fa-solid fa-book-quran text-forest-700 text-sm shrink-0"></i>
+        <span class="min-w-0 break-words"><strong>Dasar Hukum:</strong> {{ bubble.sumber }}</span>
       </div>
 
       <!-- Disclaimer Syariat -->
       <div
-        v-if="bubble.disclaimer"
+        v-if="!sedangStream && bubble.disclaimer"
         class="text-xs text-ink-700 bg-dalil-50/80 border border-dalil-200/80 rounded-xl px-4 py-3 leading-relaxed flex items-start gap-2.5"
       >
         <i class="fa-solid fa-circle-exclamation text-dalil-600 mt-0.5 shrink-0 text-sm"></i>
-        <div>
+        <div class="min-w-0 break-words">
           <strong class="font-bold text-ink-900">Perhatian:</strong> {{ bubble.disclaimer }}
         </div>
       </div>
 
       <!-- Action Footer: Laporkan & Salin -->
-      <div class="pt-2 border-t border-forest-900/10 flex items-center justify-end gap-2">
+      <div
+        v-if="!sedangStream && bubble.teks"
+        class="pt-2 border-t border-forest-900/10 flex items-center justify-end gap-2"
+      >
         <button
           v-if="bubble.hasil"
           type="button"

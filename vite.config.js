@@ -3,6 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, loadEnv } from 'vite'
+import { buatRequestApiLokal } from './lib/devProxy.js'
 
 // base './' = path relatif, jadi aman di-hosting di mana saja
 // (root domain, sub-folder, GitHub Pages, Netlify, Vercel, dsb.)
@@ -43,7 +44,10 @@ function apiLokalDev() {
   function berkasHandler(url, akarApi) {
     const jalur = String(url || '').split('?')[0].replace(/\/+$/, '')
     if (!jalur.startsWith('/api/')) return null
-    const relatif = '.' + jalur.slice('/api'.length)
+    const segmen = jalur.slice('/api/'.length).split('/').filter(Boolean)
+    // Selaraskan dengan aturan Vercel: jangan pernah mengekspos file/folder berawalan '_' atau '.'
+    if (!segmen.length || segmen.some((s) => s.startsWith('_') || s.startsWith('.'))) return null
+    const relatif = './' + segmen.join('/')
     const berkas = path.resolve(akarApi, relatif + '.js')
     // Cegah keluar dari folder api/ (mis. /api/../../.env.local)
     if (!berkas.startsWith(akarApi + path.sep)) return null
@@ -63,20 +67,51 @@ function apiLokalDev() {
     return modulCache.get(berkas)
   }
 
-  // Tiruan objek res gaya Express/Vercel: status(kode).json(data).
+  // Tiruan objek res gaya Express/Vercel yang juga mendukung SSE streaming (write/flushHeaders/end).
   function tiruanRes(res) {
     return {
-      statusCode: 200,
+      get statusCode() {
+        return res.statusCode
+      },
+      set statusCode(kode) {
+        res.statusCode = kode
+      },
+      get headersSent() {
+        return res.headersSent
+      },
+      get writableEnded() {
+        return res.writableEnded
+      },
       setHeader(kunci, nilai) {
         res.setHeader(kunci, nilai)
       },
+      flushHeaders() {
+        if (typeof res.flushHeaders === 'function') res.flushHeaders()
+      },
+      writeHead(kode, headers) {
+        res.writeHead(kode, headers)
+      },
+      write(potongan) {
+        if (res.writableEnded) return false
+        return res.write(potongan)
+      },
+      end(potongan) {
+        if (res.writableEnded) return
+        res.end(potongan)
+      },
+      on(event, listener) {
+        res.on(event, listener)
+      },
+      off(event, listener) {
+        if (typeof res.off === 'function') res.off(event, listener)
+        else res.removeListener(event, listener)
+      },
       status(kode) {
-        this.statusCode = kode
+        res.statusCode = kode
         return this
       },
       json(data) {
         if (res.writableEnded) return
-        res.statusCode = this.statusCode
         res.setHeader('Content-Type', 'application/json; charset=utf-8')
         res.end(JSON.stringify(data))
       },
@@ -115,10 +150,14 @@ function apiLokalDev() {
             const modul = await muatModul(berkas)
             const handler = modul.default ?? modul.handler
             if (typeof handler !== 'function') throw new Error('tidak ada export default')
-            await handler({ method: req.method, url: req.url, headers: req.headers, body }, tiruanRes(res))
+            await handler(buatRequestApiLokal(req, body), tiruanRes(res))
           } catch (galat) {
             console.error('[api-lokal]', path.basename(berkas), galat)
             if (res.writableEnded) return
+            if (res.headersSent) {
+              res.end()
+              return
+            }
             res.statusCode = 500
             res.setHeader('Content-Type', 'application/json; charset=utf-8')
             res.end(JSON.stringify({ error: 'Handler api lokal gagal: ' + (galat?.message || galat) }))
@@ -129,12 +168,16 @@ function apiLokalDev() {
       server.httpServer?.once('listening', () => {
         const { logger } = server.config
         const tanda = (kunci) => (process.env[kunci] ? 'terisi' : 'KOSONG')
-        logger.info('  API lokal: /api/chat + /api/auth/* + /api/riwayat + /api/laporan aktif')
+        logger.info('  API lokal: /api/chat + /api/auth/* + /api/riwayat + /api/laporan + /api/kontak aktif')
         logger.info(
           `  Kunci api : GEMINI ${tanda('GEMINI_API_KEY')} | DEEPSEEK ${tanda('DEEPSEEK_API_KEY')} | OPENROUTER ${tanda('OPENROUTER_API_KEY')} | NVIDIA ${tanda('NVIDIA_API_KEY')} | OPENAI ${tanda('OPENAI_API_KEY')}`,
         )
         logger.info(
           `  Lainnya   : DATABASE_URL ${tanda('DATABASE_URL')} | JWT_SECRET ${tanda('JWT_SECRET')}`,
+        )
+        const providerEmail = String(process.env.EMAIL_PROVIDER || 'google_apps_script').trim().toLowerCase()
+        logger.info(
+          `  Email     : PROVIDER ${providerEmail} | GOOGLE_APPS_SCRIPT_URL ${tanda('GOOGLE_APPS_SCRIPT_URL')} | GOOGLE_APPS_SCRIPT_SECRET ${tanda('GOOGLE_APPS_SCRIPT_SECRET')}`,
         )
       })
     },
