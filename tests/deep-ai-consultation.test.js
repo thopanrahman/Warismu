@@ -134,7 +134,7 @@ test('AI-DEEP-02: Pertanyaan di luar topik ditolak sopan tanpa formulir & tanpa 
 })
 
 // 3. Pengguna memberikan data ahli waris tidak lengkap
-test('AI-DEEP-03: Data ahli waris tidak lengkap meminta klarifikasi bertahap tanpa mengarang angka', async () => {
+test('AI-DEEP-03: Data ahli waris tidak lengkap menampilkan formulir pelengkap otomatis tanpa mengarang angka', async () => {
   const h = buatHandlerChat({
     cekRateLimit: rateOk,
     ekstrakData: async () => ({
@@ -142,7 +142,7 @@ test('AI-DEEP-03: Data ahli waris tidak lengkap meminta klarifikasi bertahap tan
       provider: 'gemini',
       model: 'mock',
       data: {
-        balas: 'Saya catat ada 1 istri dan 2 anak. Mohon jelaskan jenis kelamin kedua anak dan perkiraan total harta.',
+        balas: 'Saya catat ada 1 istri dan 2 anak. Silakan lengkapi jenis kelamin anak, status orang tua, utang, wasiat, dan total harta pada formulir di bawah ini.',
         diluar_konteks: false,
         minta_simulasi: false,
         data_cukup: false,
@@ -154,9 +154,10 @@ test('AI-DEEP-03: Data ahli waris tidak lengkap meminta klarifikasi bertahap tan
   })
   const r = await panggilJson(h, { pesan: 'Ayah saya meninggal, meninggalkan istri dan 2 anak.' })
   assert.equal(r.status, 200)
-  assert.equal(r.data.mode, 'klarifikasi')
+  assert.equal(r.data.mode, 'simulasi_form')
   assert.equal(r.data.hasil, null)
-  assert.equal(r.data.tampilkan_formulir, false)
+  assert.equal(r.data.tampilkan_formulir, true)
+  assert.deepEqual(r.data.tanya_lanjutan, [])
 })
 
 // 4 & 5 & 6. Mengubah jumlah harta, mengubah komposisi ahli waris, & simulasi alternatif (BUG-11, BUG-13, BUG-15)

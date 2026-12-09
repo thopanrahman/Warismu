@@ -27,6 +27,7 @@ const sedangStream = ref(false)
 const statusStream = ref('')
 const galatApi = ref('')
 const teksGagal = ref('')
+const dataFormulirGagal = ref(null)
 const konfirmasiHapus = ref(false)
 const sidebarTerbuka = ref(false)
 const kataKunci = ref('')
@@ -55,6 +56,7 @@ function ringkasPesan(p) {
     tanya_lanjutan: Array.isArray(p.tanya_lanjutan) ? p.tanya_lanjutan : [],
     data_saat_ini: p.data_saat_ini ?? null,
     tampilkan_formulir: p.tampilkan_formulir === true,
+    formTerkirim: p.formTerkirim === true,
     selesai: Boolean(p.selesai),
     mode: p.mode ?? null,
     hasil: p.hasil ?? null,
@@ -295,13 +297,15 @@ function terapkanPayloadSelesai(bubbleBot, data, isi) {
   }
 }
 
-async function mintaJawaban(isi) {
+async function mintaJawaban(isi, opsi = {}) {
   if (sedangMengetik.value || kendaliChatAktif) return
+  const dataFormulir = opsi?.dataFormulir ?? null
   galatApi.value = ''
   teksGagal.value = ''
+  dataFormulirGagal.value = null
   sedangMengetik.value = true
   sedangStream.value = false
-  statusStream.value = 'Menghubungkan ke asisten AI...'
+  statusStream.value = dataFormulir ? 'Menghitung pembagian waris...' : 'Menghubungkan ke asisten AI...'
   dibatalkanPengguna = false
   gulirBawah(true)
 
@@ -353,6 +357,7 @@ async function mintaJawaban(isi) {
         riwayat: ringkasRiwayat(),
         selesai: sudahAdaHasil,
         stream: true,
+        ...(dataFormulir ? { data_formulir: dataFormulir } : {}),
       }),
       signal: kendali.signal,
     })
@@ -372,6 +377,7 @@ async function mintaJawaban(isi) {
         galatApi.value = PESAN_SERVER_PUTUS
       }
       teksGagal.value = isi
+      dataFormulirGagal.value = dataFormulir
       return
     }
 
@@ -416,6 +422,7 @@ async function mintaJawaban(isi) {
           galatApi.value =
             info?.error || 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.'
           teksGagal.value = isi
+          dataFormulirGagal.value = dataFormulir
         },
       })
 
@@ -431,6 +438,7 @@ async function mintaJawaban(isi) {
         }
         galatApi.value = 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.'
         teksGagal.value = isi
+        dataFormulirGagal.value = dataFormulir
       }
       return
     }
@@ -467,6 +475,7 @@ async function mintaJawaban(isi) {
       galatApi.value = PESAN_SERVER_PUTUS
     }
     teksGagal.value = isi
+    dataFormulirGagal.value = dataFormulir
   } finally {
     clearTimeout(batas)
     if (kendaliChatAktif === kendali) kendaliChatAktif = null
@@ -480,7 +489,7 @@ async function mintaJawaban(isi) {
   }
 }
 
-async function kirimPesan(teksLangsung = '') {
+async function kirimPesan(teksLangsung = '', opsi = {}) {
   const isi = String(teksLangsung || pesanBaru.value).trim()
   if (!isi || sedangMengetik.value || kendaliChatAktif) return
   if (isi.length > MAKS_PANJANG_PESAN_UI) {
@@ -499,7 +508,14 @@ async function kirimPesan(teksLangsung = '') {
   autoResize()
   gulirBawah(true)
   simpanSesiAktif()
-  await mintaJawaban(isi)
+  await mintaJawaban(isi, opsi)
+}
+
+async function kirimDataFormulir({ bubbleId, teks, data_formulir } = {}) {
+  if (!teks || !data_formulir || sedangMengetik.value || kendaliChatAktif) return
+  const target = daftarPesan.find((p) => p.id === bubbleId)
+  if (target) target.formTerkirim = true
+  await kirimPesan(teks, { dataFormulir: data_formulir })
 }
 
 function cobaUlang() {
@@ -508,7 +524,8 @@ function cobaUlang() {
   if (terakhir?.peran === 'bot' && (terakhir.mock || terakhir.terputus || !terakhir.teks)) {
     daftarPesan.pop()
   }
-  mintaJawaban(teksGagal.value)
+  const formulirUlang = dataFormulirGagal.value
+  mintaJawaban(teksGagal.value, formulirUlang ? { dataFormulir: formulirUlang } : {})
 }
 
 async function laporkan(id) {
@@ -618,6 +635,7 @@ function sesiBaru(tutupSesi = true) {
   pesanBaru.value = ''
   galatApi.value = ''
   teksGagal.value = ''
+  dataFormulirGagal.value = null
   tutupDrawerKecil()
 }
 
@@ -629,6 +647,7 @@ function pilihRiwayat(r) {
   tutupDrawerKecil()
   galatApi.value = ''
   teksGagal.value = ''
+  dataFormulirGagal.value = null
   daftarPesan.splice(0)
   const tersimpan = sesiTersimpan[r.id] || []
   if (tersimpan.length) {
@@ -852,11 +871,13 @@ async function hapusSemua() {
         <!-- Daftar Pesan Chat -->
         <div ref="areaPesan" class="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-4">
           <ChatBubble
-            v-for="b in daftarPesan"
+            v-for="(b, idx) in daftarPesan"
             :key="b.id"
             :bubble="b"
+            :adalah-terakhir="idx === daftarPesan.length - 1"
             @laporkan="laporkan"
             @kirim-lanjut="kirimPesan"
+            @kirim-formulir="kirimDataFormulir"
           />
 
           <!-- Indikator tunggu sebelum potongan jawaban pertama tiba -->

@@ -9,7 +9,7 @@
 //
 // Tidak ada perhitungan faraid di file ini maupun di LLM. Satu-satunya
 // sumber angka pembagian adalah lib/faraidh.js.
-import { hitungFaraid } from '../lib/faraidh.js'
+import { AHLI_WARIS_FIELDS, hitungFaraid } from '../lib/faraidh.js'
 import { hitungTirkahBersih, parseAngkaBersih } from '../lib/faraidhLokal.js'
 import { tanya } from '../lib/db.js'
 import { ipDariPermintaan, penggunaDariPermintaan } from '../lib/auth.js'
@@ -101,6 +101,7 @@ export const PESAN_DILUAR_KONTEKS_DEFAULT =
 const SINYAL_KASUS_WARIS = [
   'meninggal',
   'wafat',
+  'berpulang',
   'almarhum',
   'almarhumah',
   'meninggalkan',
@@ -111,12 +112,15 @@ const SINYAL_KASUS_WARIS = [
   'harta bersama',
   'tirkah',
   'data tambahan keluarga',
+  'data pelengkap waris',
   'juta',
   'miliar',
   'milyar',
   'rp ',
   'rp.',
 ]
+
+const POLA_NOMINAL_RUPIAH = /\brp\.?\s*\d/i
 
 const SINYAL_PERMINTAAN_SIMULASI = [
   'hitung waris',
@@ -141,6 +145,7 @@ const SINYAL_PERMINTAAN_SIMULASI = [
   'berapa bagian masing',
   'berapa rupiah',
   'data tambahan keluarga',
+  'data pelengkap waris',
   'formulir',
 ]
 
@@ -286,7 +291,8 @@ export function deteksiSinyalKasusWaris(teks, riwayat = []) {
 
   const adaKasusDiPesan =
     SINYAL_KASUS_WARIS.some((k) => t.includes(k)) ||
-    SINYAL_PERMINTAAN_SIMULASI.some((k) => t.includes(k))
+    SINYAL_PERMINTAAN_SIMULASI.some((k) => t.includes(k)) ||
+    POLA_NOMINAL_RUPIAH.test(t)
   if (adaKasusDiPesan) return true
 
   // Cek apakah percakapan sebelumnya sedang mengumpulkan data kasus keluarga (konteks bertahap)
@@ -294,7 +300,9 @@ export function deteksiSinyalKasusWaris(teks, riwayat = []) {
     const rt = String(r?.teks || '').toLowerCase()
     return (
       SINYAL_KASUS_WARIS.some((k) => rt.includes(k)) ||
-      rt.includes('data tambahan keluarga')
+      POLA_NOMINAL_RUPIAH.test(rt) ||
+      rt.includes('data tambahan keluarga') ||
+      rt.includes('data pelengkap waris')
     )
   })
   if (!adaKonteksKasusDiRiwayat) return false
@@ -455,7 +463,7 @@ export function deteksiPertanyaanEdukasi(teks) {
   const kataTanyaUmum = ['jelaskan', 'beda', 'mengapa', 'kenapa', 'bagaimana hukum', 'apakah boleh']
 
   const adaTanyaKonsep = tanyaKonsepEksplisit.some((k) => t.includes(k))
-  const adaCeritaKasus = sinyalCeritaKasus.some((k) => t.includes(k))
+  const adaCeritaKasus = sinyalCeritaKasus.some((k) => t.includes(k)) || POLA_NOMINAL_RUPIAH.test(t)
   const adaIstilahFikih = istilahFikih.some((k) => t.includes(k))
   const adaKataTanyaUmum = kataTanyaUmum.some((k) => t.includes(k))
 
@@ -471,7 +479,165 @@ export function deteksiPertanyaanEdukasi(teks) {
   return adaIstilahFikih || adaKataTanyaUmum
 }
 
-function normalisasiEkstraksi(data = {}) {
+const BATAS_MAKS_NOMINAL_FORM = 1e15
+const BATAS_MAKS_AHLI_WARIS_KHUSUS = {
+  suami: 1,
+  istri: 4,
+  ayah: 1,
+  ibu: 1,
+  kakek: 1,
+  nenek: 1,
+  ibu_kakek: 1,
+  pria_wanita_yang_memerdekakan_budak: 0,
+}
+
+export function deteksiJenisKelaminPewaris(teks = '', riwayat = [], ahliWaris = {}) {
+  if (angka(ahliWaris?.istri) > 0 && angka(ahliWaris?.suami) === 0) return 'laki_laki'
+  if (angka(ahliWaris?.suami) > 0 && angka(ahliWaris?.istri) === 0) return 'perempuan'
+
+  const daftarTeksUser = [
+    String(teks || ''),
+    ...(Array.isArray(riwayat) ? riwayat : [])
+      .filter((r) => r?.peran === 'user' || r?.role === 'user')
+      .map((r) => String(r?.teks || ''))
+      .reverse(),
+  ]
+
+  const polaLakiEksplisit =
+    /\b(?:ayah|bapak|papa|abi|suami|kakek|paman|om)\b(?:\s+\w+){0,4}\s+(?:meninggal|wafat|berpulang)\b|\b(?:meninggalnya|wafatnya|peninggalan|harta)\s+(?:ayah|bapak|papa|abi|suami|kakek|almarhum(?!ah))\b/i
+  const polaPerempuanEksplisit =
+    /\b(?:ibu|mama|umi|bunda|istri|nenek|bibi|tante)\b(?:\s+\w+){0,4}\s+(?:meninggal|wafat|berpulang)\b|\b(?:meninggalnya|wafatnya|peninggalan|harta)\s+(?:ibu|mama|umi|bunda|istri|nenek|almarhumah)\b/i
+
+  for (const kalimat of daftarTeksUser) {
+    const cocokLaki = polaLakiEksplisit.test(kalimat)
+    const cocokPerempuan = polaPerempuanEksplisit.test(kalimat)
+    if (cocokLaki && !cocokPerempuan) return 'laki_laki'
+    if (cocokPerempuan && !cocokLaki) return 'perempuan'
+  }
+
+  for (const kalimat of daftarTeksUser) {
+    const adaAlmarhum = /\balmarhum(?!ah)\b/i.test(kalimat)
+    const adaAlmarhumah = /\balmarhumah\b/i.test(kalimat)
+    if (adaAlmarhum && !adaAlmarhumah) return 'laki_laki'
+    if (adaAlmarhumah && !adaAlmarhum) return 'perempuan'
+  }
+
+  return 'tidak_diketahui'
+}
+
+function parseNominalKetat(nilai, namaField) {
+  if (nilai === undefined || nilai === null || nilai === '') return { ok: true, nilai: 0 }
+  if (typeof nilai === 'number') {
+    if (!Number.isFinite(nilai) || nilai < 0 || nilai > BATAS_MAKS_NOMINAL_FORM) {
+      return { ok: false, error: `Nilai ${namaField} tidak valid.` }
+    }
+    return { ok: true, nilai: Math.round(nilai) }
+  }
+  if (typeof nilai === 'string') {
+    const bersih = nilai.trim()
+    if (!bersih) return { ok: true, nilai: 0 }
+    if (bersih.startsWith('-')) return { ok: false, error: `Nilai ${namaField} tidak boleh negatif.` }
+    const parsed = parseAngkaBersih(bersih)
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > BATAS_MAKS_NOMINAL_FORM) {
+      return { ok: false, error: `Nilai ${namaField} tidak valid.` }
+    }
+    return { ok: true, nilai: Math.round(parsed) }
+  }
+  return { ok: false, error: `Format ${namaField} tidak valid.` }
+}
+
+// Validasi ketat data formulir pelengkap dari frontend di sisi backend.
+// Tidak pernah mempercayai hasil/nominal pembagian yang dikirim klien.
+export function validasiDataFormulir(mentah, teks = '', riwayat = []) {
+  if (!mentah || typeof mentah !== 'object' || Array.isArray(mentah)) {
+    return { ok: false, status: 400, code: 'INVALID_FORM_DATA', error: 'Format data formulir waris tidak valid.' }
+  }
+
+  const awMentah = mentah.ahli_waris
+  if (!awMentah || typeof awMentah !== 'object' || Array.isArray(awMentah)) {
+    return { ok: false, status: 400, code: 'INVALID_FORM_DATA', error: 'Data ahli waris wajib berbentuk objek.' }
+  }
+
+  const ahliWaris = {}
+  for (const { key } of AHLI_WARIS_FIELDS) {
+    const nilaiMentah = awMentah[key]
+    if (nilaiMentah === undefined || nilaiMentah === null || nilaiMentah === '') {
+      ahliWaris[key] = 0
+      continue
+    }
+    const n = Number(nilaiMentah)
+    const batasMaks = key in BATAS_MAKS_AHLI_WARIS_KHUSUS ? BATAS_MAKS_AHLI_WARIS_KHUSUS[key] : 99
+    if (!Number.isInteger(n) || n < 0 || n > batasMaks) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_HEIR_COUNT',
+        error: `Jumlah ${labelAhliWaris(key)} tidak valid (harus bilangan bulat 0–${batasMaks}).`,
+      }
+    }
+    ahliWaris[key] = n
+  }
+
+  if (ahliWaris.suami > 0 && ahliWaris.istri > 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CONFLICTING_SPOUSE',
+      error: 'Suami dan istri tidak dapat menjadi ahli waris secara bersamaan untuk satu pewaris.',
+    }
+  }
+
+  const hartaTotal = parseNominalKetat(mentah.harta_total, 'harta peninggalan')
+  if (!hartaTotal.ok) return { ok: false, status: 400, code: 'INVALID_ESTATE_AMOUNT', error: hartaTotal.error }
+
+  const hartaBersama = parseNominalKetat(mentah.harta_bersama, 'harta bersama')
+  if (!hartaBersama.ok) return { ok: false, status: 400, code: 'INVALID_ESTATE_AMOUNT', error: hartaBersama.error }
+
+  const biayaJenazah = parseNominalKetat(mentah.biaya_jenazah ?? mentah.biayaJenazah, 'biaya jenazah')
+  if (!biayaJenazah.ok) return { ok: false, status: 400, code: 'INVALID_ESTATE_AMOUNT', error: biayaJenazah.error }
+
+  const hutang = parseNominalKetat(mentah.hutang, 'utang')
+  if (!hutang.ok) return { ok: false, status: 400, code: 'INVALID_ESTATE_AMOUNT', error: hutang.error }
+
+  const wasiat = parseNominalKetat(mentah.wasiat, 'wasiat')
+  if (!wasiat.ok) return { ok: false, status: 400, code: 'INVALID_ESTATE_AMOUNT', error: wasiat.error }
+
+  const genderMentah = String(mentah.jenis_kelamin_pewaris || '').trim()
+  const jenisKelaminPewaris =
+    genderMentah === 'laki_laki' || genderMentah === 'perempuan'
+      ? genderMentah
+      : deteksiJenisKelaminPewaris(teks, riwayat, ahliWaris)
+
+  return {
+    ok: true,
+    data: {
+      balas: '',
+      diluar_konteks: false,
+      minta_simulasi: true,
+      data_cukup: true,
+      jenis_kelamin_pewaris: jenisKelaminPewaris,
+      ahli_waris: ahliWaris,
+      sudah_diketahui: {
+        pasangan: true,
+        anak: true,
+        orang_tua: true,
+        harta: hartaTotal.nilai > 0,
+        hutang: true,
+        wasiat: true,
+      },
+      harta_total: hartaTotal.nilai,
+      harta_bersama: hartaBersama.nilai,
+      biaya_jenazah: biayaJenazah.nilai,
+      hutang: hutang.nilai,
+      wasiat: wasiat.nilai,
+      ringkasan_kasus: typeof mentah.ringkasan_kasus === 'string' ? mentah.ringkasan_kasus.trim().slice(0, 400) : '',
+      asumsi: [],
+      tanya_lanjutan: [],
+    },
+  }
+}
+
+function normalisasiEkstraksi(data = {}, teks = '', riwayat = []) {
   const ahliWaris =
     data.ahli_waris && typeof data.ahli_waris === 'object' && !Array.isArray(data.ahli_waris)
       ? data.ahli_waris
@@ -482,6 +648,14 @@ function normalisasiEkstraksi(data = {}) {
       : {}
 
   const hartaTotal = angka(data.harta_total)
+  const hutang = angka(data.hutang)
+  const wasiat = angka(data.wasiat)
+  const genderMentah = String(data.jenis_kelamin_pewaris || '').trim()
+  const jenisKelaminPewaris =
+    genderMentah === 'laki_laki' || genderMentah === 'perempuan'
+      ? genderMentah
+      : deteksiJenisKelaminPewaris(teks, riwayat, ahliWaris)
+
   const sudahDiketahui = {
     pasangan:
       diketahui.pasangan === true || angka(ahliWaris.istri) > 0 || angka(ahliWaris.suami) > 0,
@@ -492,6 +666,8 @@ function normalisasiEkstraksi(data = {}) {
     orang_tua:
       diketahui.orang_tua === true || angka(ahliWaris.ayah) > 0 || angka(ahliWaris.ibu) > 0,
     harta: diketahui.harta === true || hartaTotal > 0,
+    hutang: diketahui.hutang === true || hutang > 0,
+    wasiat: diketahui.wasiat === true || wasiat > 0,
   }
 
   return {
@@ -499,13 +675,14 @@ function normalisasiEkstraksi(data = {}) {
     diluar_konteks: data.diluar_konteks === true || data.diluar_konteks === 'true',
     minta_simulasi: data.minta_simulasi === true || data.minta_simulasi === 'true',
     data_cukup: data.data_cukup === true || data.data_cukup === 'true',
+    jenis_kelamin_pewaris: jenisKelaminPewaris,
     ahli_waris: ahliWaris,
     sudah_diketahui: sudahDiketahui,
     harta_total: hartaTotal,
     harta_bersama: angka(data.harta_bersama),
     biaya_jenazah: angka(data.biaya_jenazah ?? data.biayaJenazah),
-    hutang: angka(data.hutang),
-    wasiat: angka(data.wasiat),
+    hutang,
+    wasiat,
     ringkasan_kasus: typeof data.ringkasan_kasus === 'string' ? data.ringkasan_kasus.trim() : '',
     asumsi: daftarTeks(data.asumsi, 10),
     tanya_lanjutan: daftarTeks(data.tanya_lanjutan, 3),
@@ -597,18 +774,23 @@ function responsBelumCukup(data, { tampilkanFormulir = false } = {}) {
     balas:
       data.balas ||
       (tampilkanFormulir
-        ? 'Agar simulasi perhitungan waris akurat, silakan lengkapi data yang belum tersedia di bawah ini.'
+        ? 'Agar perhitungan waris akurat, silakan lengkapi informasi anggota keluarga, utang, dan wasiat pada formulir di bawah ini.'
         : 'Terima kasih sudah bercerita. Untuk membantu lebih lanjut, boleh dilengkapi beberapa informasi yang belum disebut?'),
     tanya_lanjutan: tampilkanFormulir ? [] : pertanyaanTersisa,
     data_saat_ini: {
+      jenis_kelamin_pewaris: data.jenis_kelamin_pewaris || 'tidak_diketahui',
       ahli_waris: data.ahli_waris || {},
       sudah_diketahui: data.sudah_diketahui || {
         pasangan: false,
         anak: false,
         orang_tua: false,
         harta: false,
+        hutang: false,
+        wasiat: false,
       },
       harta_total: data.harta_total || 0,
+      harta_bersama: data.harta_bersama || 0,
+      biaya_jenazah: data.biaya_jenazah || 0,
       hutang: data.hutang || 0,
       wasiat: data.wasiat || 0,
     },
@@ -834,6 +1016,17 @@ export function buatHandlerChat(deps = {}) {
     }
     const riwayatAman = cekRiwayat.daftar
 
+    // Jika klien mengirim data_formulir terstruktur dari formulir pelengkap inline,
+    // validasi secara ketat di backend SEBELUM memulai SSE atau perhitungan.
+    let dataDariFormulir = null
+    if (bodyMentah.data_formulir !== undefined && bodyMentah.data_formulir !== null) {
+      const cekForm = validasiDataFormulir(bodyMentah.data_formulir, teksPesan, riwayatAman)
+      if (!cekForm.ok) {
+        return res.status(cekForm.status).json({ code: cekForm.code, error: cekForm.error })
+      }
+      dataDariFormulir = cekForm.data
+    }
+
     // Pagu deadline tunggal seluruh alur hybrid AI <= 50 detik (F6-M05)
     const batasEnv = Number(process.env.CHAT_TOTAL_TIMEOUT_MS)
     const batasTotalMs = Math.min(
@@ -880,164 +1073,172 @@ export function buatHandlerChat(deps = {}) {
         sseAktif = true
       }
 
-      // 0. Deteksi Intent: Off-topic vs Q&A Fikih vs Kasus/Simulasi Waris
-      // Default aman: pertanyaan di luar konteks & pertanyaan edukasi TIDAK pernah memicu formulir ahli waris.
-      const isDiluarKonteks = deteksiDiluarKonteksWaris(teksPesan, riwayatAman)
-      if (isDiluarKonteks) {
-        console.log(`[Chat] Pesan terdeteksi di luar konteks waris (stream: ${sseAktif})`)
-        return selesaiKirim(responsDiluarKonteks(), false)
-      }
+      let data
+      if (dataDariFormulir) {
+        data = dataDariFormulir
+        console.log(`[Chat] Menggunakan data formulir tervalidasi (stream: ${sseAktif})`)
+      } else {
+        // 0. Deteksi Intent: Off-topic vs Q&A Fikih vs Kasus/Simulasi Waris
+        // Default aman: pertanyaan di luar konteks & pertanyaan edukasi TIDAK pernah memicu formulir ahli waris.
+        const isDiluarKonteks = deteksiDiluarKonteksWaris(teksPesan, riwayatAman)
+        if (isDiluarKonteks) {
+          console.log(`[Chat] Pesan terdeteksi di luar konteks waris (stream: ${sseAktif})`)
+          return selesaiKirim(responsDiluarKonteks(), false)
+        }
 
-      const isEdukasi = deteksiPertanyaanEdukasi(teksPesan)
-      const adaSinyalKasus = deteksiSinyalKasusWaris(teksPesan, riwayatAman)
-      const mintaSimulasiEksplisit = deteksiPermintaanSimulasi(teksPesan)
-      const ubahSkenario = deteksiUbahSkenarioWaris(teksPesan, riwayatAman)
-      const isSelesai = Boolean(
-        bodyMentah?.selesai === true ||
-        bodyMentah?.sesi_selesai === true ||
-        riwayatAman.some((r) => r?.selesai === true || r?.hasil) ||
-        riwayatAman.some(
-          (r) =>
-            r?.peran === 'bot' &&
-            (r?.teks?.includes('Simulasi Pembagian Waris') ||
-              r?.teks?.includes('Perhitungan faraid') ||
-              r?.teks?.includes('Tirkah bersih')),
-        ),
-      )
-
-      // Masuk ke Q&A percakapan jika:
-      // - pertanyaan edukasi eksplisit, ATAU
-      // - tidak ada sinyal kasus/simulasi waris sama sekali, ATAU
-      // - sesi sudah selesai dan user tidak sedang meminta simulasi/kasus baru maupun mengubah skenario ahli waris/harta.
-      if (isEdukasi || !adaSinyalKasus || (isSelesai && !mintaSimulasiEksplisit && !ubahSkenario)) {
-        console.log(
-          `[Chat] Menjalankan alur Q&A fikih (isEdukasi: ${isEdukasi}, isSelesai: ${isSelesai}, stream: ${sseAktif})`,
+        const isEdukasi = deteksiPertanyaanEdukasi(teksPesan)
+        const adaSinyalKasus = deteksiSinyalKasusWaris(teksPesan, riwayatAman)
+        const mintaSimulasiEksplisit = deteksiPermintaanSimulasi(teksPesan)
+        const ubahSkenario = deteksiUbahSkenarioWaris(teksPesan, riwayatAman)
+        const isSelesai = Boolean(
+          bodyMentah?.selesai === true ||
+          bodyMentah?.sesi_selesai === true ||
+          riwayatAman.some((r) => r?.selesai === true || r?.hasil) ||
+          riwayatAman.some(
+            (r) =>
+              r?.peran === 'bot' &&
+              (r?.teks?.includes('Simulasi Pembagian Waris') ||
+                r?.teks?.includes('Perhitungan faraid') ||
+                r?.teks?.includes('Tirkah bersih')),
+          ),
         )
 
-        if (sseAktif) {
-          kirimEventSse(res, 'status', {
-            tahap: 'menjawab',
-            pesan: 'Menyusun penjelasan hukum waris...',
-          })
+        // Masuk ke Q&A percakapan jika:
+        // - pertanyaan edukasi eksplisit, ATAU
+        // - tidak ada sinyal kasus/simulasi waris sama sekali, ATAU
+        // - sesi sudah selesai dan user tidak sedang meminta simulasi/kasus baru maupun mengubah skenario ahli waris/harta.
+        if (isEdukasi || !adaSinyalKasus || (isSelesai && !mintaSimulasiEksplisit && !ubahSkenario)) {
+          console.log(
+            `[Chat] Menjalankan alur Q&A fikih (isEdukasi: ${isEdukasi}, isSelesai: ${isSelesai}, stream: ${sseAktif})`,
+          )
 
-          let terkirimDelta = 0
-          const qna = await jawabQnAStreamFn(teksPesan, riwayatAman, {
-            paguTotalMs: sisaWaktu(),
-            signal: kendaliKlien.signal,
-            onDelta(potongan) {
-              if (!potongan || kendaliKlien.signal.aborted) return
-              terkirimDelta += 1
-              kirimEventSse(res, 'delta', { teks: potongan })
-            },
-          })
+          if (sseAktif) {
+            kirimEventSse(res, 'status', {
+              tahap: 'menjawab',
+              pesan: 'Menyusun penjelasan hukum waris...',
+            })
 
-          if (kendaliKlien.signal.aborted || qna?.aborted) {
-            if (!res.writableEnded) res.end()
-            return
-          }
+            let terkirimDelta = 0
+            const qna = await jawabQnAStreamFn(teksPesan, riwayatAman, {
+              paguTotalMs: sisaWaktu(),
+              signal: kendaliKlien.signal,
+              onDelta(potongan) {
+                if (!potongan || kendaliKlien.signal.aborted) return
+                terkirimDelta += 1
+                kirimEventSse(res, 'delta', { teks: potongan })
+              },
+            })
 
-          if (!qna.ok) {
-            console.error('[Chat] Q&A Stream LLM gagal:', qna.code, sanitasiTeksLogLlm(qna.error))
-            if (qna.partial || terkirimDelta > 0) {
-              kirimEventSse(res, 'error', {
-                code: qna.code || 'STREAM_INTERRUPTED',
-                error: 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.',
-                partial: true,
-              })
+            if (kendaliKlien.signal.aborted || qna?.aborted) {
               if (!res.writableEnded) res.end()
               return
             }
-            return selesaiKirim(mockQnAResponse(teksPesan, qna.code || 'LLM_UNAVAILABLE'), false)
-          }
 
-          let dataQna = qna.data || {}
-          let penyediaQna = qna.provider
-          let dipakaiStream = terkirimDelta > 0
-
-          if (qna.terpotong && sisaWaktu() >= 4_000 && !kendaliKlien.signal.aborted) {
-            console.warn('[Chat] Stream Q&A terpotong sebelum selesai; melengkapi jawaban via jalur non-stream')
-            const qnaPenuh = await jawabQnAFn(teksPesan, riwayatAman, {
-              paguTotalMs: sisaWaktu(),
-              signal: kendaliKlien.signal,
-            })
-            if (qnaPenuh?.ok && qnaPenuh.data?.balas) {
-              dataQna = qnaPenuh.data
-              penyediaQna = qnaPenuh.provider || penyediaQna
-              dipakaiStream = false
+            if (!qna.ok) {
+              console.error('[Chat] Q&A Stream LLM gagal:', qna.code, sanitasiTeksLogLlm(qna.error))
+              if (qna.partial || terkirimDelta > 0) {
+                kirimEventSse(res, 'error', {
+                  code: qna.code || 'STREAM_INTERRUPTED',
+                  error: 'Aliran jawaban terputus sebelum selesai. Silakan coba kirim ulang.',
+                  partial: true,
+                })
+                if (!res.writableEnded) res.end()
+                return
+              }
+              return selesaiKirim(mockQnAResponse(teksPesan, qna.code || 'LLM_UNAVAILABLE'), false)
             }
+
+            let dataQna = qna.data || {}
+            let penyediaQna = qna.provider
+            let dipakaiStream = terkirimDelta > 0
+
+            if (qna.terpotong && sisaWaktu() >= 4_000 && !kendaliKlien.signal.aborted) {
+              console.warn('[Chat] Stream Q&A terpotong sebelum selesai; melengkapi jawaban via jalur non-stream')
+              const qnaPenuh = await jawabQnAFn(teksPesan, riwayatAman, {
+                paguTotalMs: sisaWaktu(),
+                signal: kendaliKlien.signal,
+              })
+              if (qnaPenuh?.ok && qnaPenuh.data?.balas) {
+                dataQna = qnaPenuh.data
+                penyediaQna = qnaPenuh.provider || penyediaQna
+                dipakaiStream = false
+              }
+            }
+
+            const offTopic = dataQna.off_topic === true
+            return selesaiKirim(
+              {
+                balas: dataQna.balas || (offTopic ? PESAN_DILUAR_KONTEKS_DEFAULT : 'Berikut penjelasan terkait pertanyaan Anda.'),
+                tanya_lanjutan: offTopic ? [] : daftarTeks(dataQna.tanya_lanjutan, 3),
+                tampilkan_formulir: false,
+                hasil: null,
+                sumber: offTopic ? null : dataQna.sumber || SUMBER_DEFAULT,
+                disclaimer: offTopic ? null : dataQna.disclaimer || DISCLAIMER_DEFAULT,
+                selesai: offTopic ? false : isSelesai,
+                dipakaiMock: false,
+                mode: offTopic ? 'out_of_scope' : 'qna',
+                penyedia: penyediaQna,
+              },
+              dipakaiStream,
+            )
           }
 
+          const qna = await jawabQnAFn(teksPesan, riwayatAman, { paguTotalMs: sisaWaktu() })
+          if (!qna.ok) {
+            console.error('[Chat] Q&A LLM gagal:', qna.code, sanitasiTeksLogLlm(qna.error))
+            return res.status(200).json(mockQnAResponse(teksPesan, qna.code || 'LLM_UNAVAILABLE'))
+          }
+
+          const dataQna = qna.data || {}
           const offTopic = dataQna.off_topic === true
-          return selesaiKirim(
-            {
-              balas: dataQna.balas || (offTopic ? PESAN_DILUAR_KONTEKS_DEFAULT : 'Berikut penjelasan terkait pertanyaan Anda.'),
-              tanya_lanjutan: offTopic ? [] : daftarTeks(dataQna.tanya_lanjutan, 3),
-              tampilkan_formulir: false,
-              hasil: null,
-              sumber: offTopic ? null : dataQna.sumber || SUMBER_DEFAULT,
-              disclaimer: offTopic ? null : dataQna.disclaimer || DISCLAIMER_DEFAULT,
-              selesai: offTopic ? false : isSelesai,
-              dipakaiMock: false,
-              mode: offTopic ? 'out_of_scope' : 'qna',
-              penyedia: penyediaQna,
-            },
-            dipakaiStream,
-          )
+          return res.status(200).json({
+            balas: dataQna.balas || (offTopic ? PESAN_DILUAR_KONTEKS_DEFAULT : 'Berikut penjelasan fikih terkait pertanyaan Anda.'),
+            tanya_lanjutan: offTopic ? [] : daftarTeks(dataQna.tanya_lanjutan, 3),
+            tampilkan_formulir: false,
+            hasil: null,
+            sumber: offTopic ? null : dataQna.sumber || SUMBER_DEFAULT,
+            disclaimer: offTopic ? null : dataQna.disclaimer || DISCLAIMER_DEFAULT,
+            selesai: offTopic ? false : isSelesai,
+            dipakaiMock: false,
+            mode: offTopic ? 'out_of_scope' : 'qna',
+            penyedia: qna.provider,
+          })
         }
 
-        const qna = await jawabQnAFn(teksPesan, riwayatAman, { paguTotalMs: sisaWaktu() })
-        if (!qna.ok) {
-          console.error('[Chat] Q&A LLM gagal:', qna.code, sanitasiTeksLogLlm(qna.error))
-          return res.status(200).json(mockQnAResponse(teksPesan, qna.code || 'LLM_UNAVAILABLE'))
+        // 1. Ekstraksi fakta oleh LLM (maks 25s dari pagu 48s). Tidak ada perhitungan faraid di sini.
+        if (sseAktif) {
+          kirimEventSse(res, 'status', {
+            tahap: 'ekstraksi',
+            pesan: 'Memahami data keluarga dan harta...',
+          })
         }
 
-        const dataQna = qna.data || {}
-        const offTopic = dataQna.off_topic === true
-        return res.status(200).json({
-          balas: dataQna.balas || (offTopic ? PESAN_DILUAR_KONTEKS_DEFAULT : 'Berikut penjelasan fikih terkait pertanyaan Anda.'),
-          tanya_lanjutan: offTopic ? [] : daftarTeks(dataQna.tanya_lanjutan, 3),
-          tampilkan_formulir: false,
-          hasil: null,
-          sumber: offTopic ? null : dataQna.sumber || SUMBER_DEFAULT,
-          disclaimer: offTopic ? null : dataQna.disclaimer || DISCLAIMER_DEFAULT,
-          selesai: offTopic ? false : isSelesai,
-          dipakaiMock: false,
-          mode: offTopic ? 'out_of_scope' : 'qna',
-          penyedia: qna.provider,
+        const ekstraksi = await ekstrakDataFn(teksPesan, riwayatAman, {
+          paguTotalMs: Math.min(BATAS_EKSTRAKSI_MS, sisaWaktu()),
+          signal: sseAktif ? kendaliKlien.signal : undefined,
         })
+        if (sseAktif && (kendaliKlien.signal.aborted || ekstraksi?.aborted)) {
+          if (!res.writableEnded) res.end()
+          return
+        }
+        if (!ekstraksi.ok) {
+          console.error('[Chat] Ekstraksi LLM gagal:', ekstraksi.code, sanitasiTeksLogLlm(ekstraksi.error))
+          return selesaiKirim(mockResponse(teksPesan, ekstraksi.code || 'LLM_UNAVAILABLE'), false)
+        }
+
+        data = normalisasiEkstraksi(ekstraksi.data, teksPesan, riwayatAman)
+        // Terlihat di log server: penyedia mana yang menjawab (tanpa kunci API).
+        console.log(`[Chat] ekstraksi via ${ekstraksi.provider} (${ekstraksi.model})`)
+
+        // Pertahanan lapis kedua: bila LLM menilai pesan di luar konteks waris, tolak sopan tanpa formulir.
+        if (data.diluar_konteks) {
+          return selesaiKirim(responsDiluarKonteks(data.balas), false)
+        }
       }
 
-      // 1. Ekstraksi fakta oleh LLM (maks 25s dari pagu 48s). Tidak ada perhitungan faraid di sini.
-      if (sseAktif) {
-        kirimEventSse(res, 'status', {
-          tahap: 'ekstraksi',
-          pesan: 'Memahami data keluarga dan harta...',
-        })
-      }
-
-      const ekstraksi = await ekstrakDataFn(teksPesan, riwayatAman, {
-        paguTotalMs: Math.min(BATAS_EKSTRAKSI_MS, sisaWaktu()),
-        signal: sseAktif ? kendaliKlien.signal : undefined,
-      })
-      if (sseAktif && (kendaliKlien.signal.aborted || ekstraksi?.aborted)) {
-        if (!res.writableEnded) res.end()
-        return
-      }
-      if (!ekstraksi.ok) {
-        console.error('[Chat] Ekstraksi LLM gagal:', ekstraksi.code, sanitasiTeksLogLlm(ekstraksi.error))
-        return selesaiKirim(mockResponse(teksPesan, ekstraksi.code || 'LLM_UNAVAILABLE'), false)
-      }
-
-      const data = normalisasiEkstraksi(ekstraksi.data)
-      // Terlihat di log server: penyedia mana yang menjawab (tanpa kunci API).
-      console.log(`[Chat] ekstraksi via ${ekstraksi.provider} (${ekstraksi.model})`)
-
-      // Pertahanan lapis kedua: bila LLM menilai pesan di luar konteks waris, tolak sopan tanpa formulir.
-      if (data.diluar_konteks) {
-        return selesaiKirim(responsDiluarKonteks(data.balas), false)
-      }
-
-      const tampilkanFormulir = Boolean(mintaSimulasiEksplisit || data.minta_simulasi)
+      // Pada kasus waris yang datanya belum lengkap, tampilkan formulir pelengkap data
+      // secara otomatis tepat di bawah jawaban AI (bukan kartu "Pertanyaan Terkait").
+      const tampilkanFormulir = true
 
       if (!data.data_cukup) {
         return selesaiKirim(responsBelumCukup(data, { tampilkanFormulir }), false)
@@ -1048,7 +1249,10 @@ export function buatHandlerChat(deps = {}) {
           responsBelumCukup(
             {
               ...data,
-              tanya_lanjutan: ['Siapa saja ahli waris yang masih hidup?'],
+              balas:
+                data.balas ||
+                'Minimal satu ahli waris yang masih hidup perlu dicantumkan agar pembagian waris dapat dihitung. Silakan lengkapi data ahli waris pada formulir di bawah ini.',
+              tanya_lanjutan: [],
             },
             { tampilkanFormulir },
           ),
@@ -1082,11 +1286,10 @@ export function buatHandlerChat(deps = {}) {
             {
               ...data,
               balas: hartaDiketahui
-                ? 'Setelah dikurangi hutang dan wasiat, tidak ada harta bersih yang tersisa untuk dibagi. Mohon periksa kembali nilai harta, hutang, dan wasiat.'
-                : data.balas,
-              tanya_lanjutan: hartaDiketahui
-                ? ['Apakah nilai harta, hutang, dan wasiat sudah benar?']
-                : ['Berapa total harta bersih setelah hutang & wasiat?'],
+                ? 'Setelah dikurangi kewajiban (biaya jenazah, utang, atau pemisahan harta bersama), tidak ada harta bersih yang tersisa untuk dibagi. Mohon periksa kembali nominal harta dan utang pada formulir di bawah ini.'
+                : data.balas ||
+                  'Nominal harta peninggalan belum tersedia. Silakan lengkapi nominal harta pada formulir di bawah ini agar pembagian waris dapat dihitung.',
+              tanya_lanjutan: [],
             },
             { tampilkanFormulir },
           ),
@@ -1218,6 +1421,7 @@ export function buatHandlerChat(deps = {}) {
         {
           balas: narasi,
           tanya_lanjutan: penjelasan.ok ? daftarTeks(penjelasan.data.tanya_lanjutan, 3) : [],
+          tampilkan_formulir: false,
           hasil,
           sumber,
           disclaimer: DISCLAIMER_DEFAULT,

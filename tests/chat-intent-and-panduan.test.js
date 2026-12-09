@@ -107,7 +107,7 @@ test('CHAT-02: Pertanyaan umum hukum waris (faraid, bagian anak perempuan, kewaj
   assert.equal(ekstrakDipanggil, 0)
 })
 
-test('CHAT-03: Cerita kondisi keluarga tanpa meminta simulasi tidak memunculkan formulir & tidak menanyakan ulang data', async () => {
+test('CHAT-03: Cerita kondisi keluarga yang belum lengkap otomatis memunculkan formulir inline (tanpa kartu Topik 1/2) & mencatat data sebelumnya', async () => {
   const handler = buatHandlerChat({
     cekRateLimit: async () => ({ boleh: true, sisa: 19 }),
     ekstrakData: async () => ({
@@ -115,14 +115,14 @@ test('CHAT-03: Cerita kondisi keluarga tanpa meminta simulasi tidak memunculkan 
       provider: 'gemini',
       model: 'mock',
       data: {
-        balas: 'Saya turut berduka. Data ibu dan 2 anak laki-laki sudah saya catat. Apakah ayah kandung atau istri masih hidup, dan berapa perkiraan harta peninggalannya?',
+        balas: 'Saya turut berduka. Data ibu dan 2 anak laki-laki sudah saya catat. Silakan lengkapi sisa data keluarga dan harta pada formulir di bawah ini.',
         diluar_konteks: false,
         minta_simulasi: false,
         data_cukup: false,
         ahli_waris: { ibu: 1, anak_laki_laki: 2 },
         sudah_diketahui: { pasangan: false, anak: true, orang_tua: true, harta: false },
         harta_total: 0,
-        tanya_lanjutan: [],
+        tanya_lanjutan: ['Apakah istri masih hidup?', 'Berapa total hartanya?'],
       },
     }),
   })
@@ -132,21 +132,14 @@ test('CHAT-03: Cerita kondisi keluarga tanpa meminta simulasi tidak memunculkan 
 
   const r = await panggilChat(handler, { body: { pesan } })
   assert.equal(r.status, 200)
-  assert.equal(r.data.mode, 'klarifikasi')
-  assert.equal(r.data.tampilkan_formulir, false, 'Tidak boleh menampilkan formulir saat user belum meminta perhitungan')
+  assert.equal(r.data.mode, 'simulasi_form')
+  assert.equal(r.data.tampilkan_formulir, true, 'Formulir pelengkap data wajib tampil otomatis pada kasus waris belum lengkap')
+  assert.deepEqual(r.data.tanya_lanjutan, [], 'Kartu Pertanyaan Terkait (Topik 1/2) tidak boleh muncul saat formulir aktif')
+  assert.equal(r.data.data_saat_ini.jenis_kelamin_pewaris, 'laki_laki')
   assert.equal(r.data.data_saat_ini.ahli_waris.ibu, 1)
   assert.equal(r.data.data_saat_ini.ahli_waris.anak_laki_laki, 2)
   assert.equal(r.data.data_saat_ini.sudah_diketahui.anak, true)
   assert.equal(r.data.data_saat_ini.sudah_diketahui.orang_tua, true)
-  // Pertanyaan lanjutan cadangan tidak boleh menanyakan ulang anak atau orang tua yang sudah diketahui
-  assert.equal(
-    r.data.tanya_lanjutan.some((q) => q.toLowerCase().includes('anak')),
-    false,
-  )
-  assert.equal(
-    r.data.tanya_lanjutan.some((q) => q.toLowerCase().includes('ayah atau ibu')),
-    false,
-  )
 })
 
 test('CHAT-04: Permintaan simulasi eksplisit memunculkan formulir & menandai data yang sudah diketahui dari riwayat', async () => {
@@ -184,13 +177,16 @@ test('CHAT-04: Permintaan simulasi eksplisit memunculkan formulir & menandai dat
   assert.equal(r.data.data_saat_ini.sudah_diketahui.pasangan, false)
   assert.equal(r.data.data_saat_ini.sudah_diketahui.harta, false)
 
-  // Pastikan ChatBubble.vue meng-gate form pada tampilkan_formulir === true & menyembunyikan field yang sudah diketahui
+  // Pastikan ChatBubble.vue meng-gate form pada tampilkan_formulir === true, mencegah duplikat (adalahTerakhir), & pre-fill data
   const bubbleSrc = fs.readFileSync(path.join(AKAR, 'src/components/ChatBubble.vue'), 'utf8')
   assert.ok(bubbleSrc.includes('props.bubble.tampilkan_formulir === true'))
-  assert.ok(bubbleSrc.includes('v-if="!sudahDiketahui.pasangan"'))
-  assert.ok(bubbleSrc.includes('v-if="!sudahDiketahui.anak"'))
-  assert.ok(bubbleSrc.includes('v-if="!sudahDiketahui.orangTua"'))
-  assert.ok(bubbleSrc.includes('v-if="!sudahDiketahui.harta"'))
+  assert.ok(bubbleSrc.includes('props.adalahTerakhir'))
+  assert.ok(bubbleSrc.includes('Lengkapi Data Ahli Waris'))
+  assert.ok(bubbleSrc.includes('Kirim Data &amp; Hitung Waris'))
+  assert.ok(bubbleSrc.includes('v-if="sudahDiketahui.pasangan"'))
+  assert.ok(bubbleSrc.includes('v-if="sudahDiketahui.anak"'))
+  assert.ok(bubbleSrc.includes('v-if="sudahDiketahui.orangTua"'))
+  assert.ok(bubbleSrc.includes('v-if="sudahDiketahui.harta"'))
 })
 
 test('PANDUAN-DETAIL: Halaman detail artikel menghapus penulis, tanggal, waktu baca, & blok profil penulis pada seluruh artikel', () => {
