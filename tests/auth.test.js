@@ -13,9 +13,9 @@ import {
   validasiEmail,
   validasiPassword,
   verifikasiAccessToken,
-} from '../api/lib/auth.js'
-import { ambilCookie, buatCookieRefresh, hapusCookieRefresh } from '../api/lib/cookies.js'
-import { bersihkanMemoriRateLimit } from '../api/lib/rateLimit.js'
+} from '../lib/auth.js'
+import { ambilCookie, buatCookieRefresh, hapusCookieRefresh } from '../lib/cookies.js'
+import { bersihkanMemoriRateLimit } from '../lib/rateLimit.js'
 import { buatHandlerAuth } from '../api/auth/[action].js'
 import { buatHandlerRiwayat } from '../api/riwayat.js'
 import { buatHandlerLaporan } from '../api/laporan.js'

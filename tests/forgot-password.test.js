@@ -22,13 +22,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { buatHandlerAuth } from '../api/auth/[action].js'
-import { hashToken } from '../api/lib/auth.js'
+import { hashToken } from '../lib/auth.js'
 import {
   kirimEmailResetPassword,
   kirimEmailTransaksional,
   urlDasarAplikasi,
-} from '../api/lib/mailer.js'
-import { bersihkanMemoriRateLimit } from '../api/lib/rateLimit.js'
+} from '../lib/mailer.js'
+import { bersihkanMemoriRateLimit } from '../lib/rateLimit.js'
 
 process.env.JWT_SECRET = 'rahasia-uji-forgot-password-warismu-32-byte-2026'
 process.env.DATABASE_URL = 'postgresql://mock:mock@localhost:6543/warismu'

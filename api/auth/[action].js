@@ -13,7 +13,7 @@
 // di bawah batas maksimum 12 fungsi pada Vercel Hobby Plan.
 import crypto from 'node:crypto'
 import bcrypt from 'bcryptjs'
-import { dalamTransaksi, tanya } from '../lib/db.js'
+import { dalamTransaksi, tanya } from '../../lib/db.js'
 import {
   buatAccessToken,
   buatTokenAcak,
@@ -25,16 +25,16 @@ import {
   userAgentDariPermintaan,
   validasiEmail,
   validasiPassword,
-} from '../lib/auth.js'
-import { ambilCookie, buatCookieRefresh, hapusCookieRefresh } from '../lib/cookies.js'
-import { catatKegagalan, cekRateLimit, resetRateLimit } from '../lib/rateLimit.js'
+} from '../../lib/auth.js'
+import { ambilCookie, buatCookieRefresh, hapusCookieRefresh } from '../../lib/cookies.js'
+import { catatKegagalan, cekRateLimit, resetRateLimit } from '../../lib/rateLimit.js'
 import {
   apakahProviderEmailSiap,
   kirimEmailResetPassword,
   kirimEmailVerifikasi,
   ttlResetMenit,
   ttlVerifikasiJam,
-} from '../lib/mailer.js'
+} from '../../lib/mailer.js'
 
 const TOKEN_HEX_RE = /^[a-f0-9]{64}$/i
 const TTL_REFRESH_HARI = Number(process.env.REFRESH_TOKEN_TTL_DAYS) || 7

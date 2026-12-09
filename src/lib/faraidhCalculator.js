@@ -5,7 +5,7 @@
 // (../../api/lib/faraidhLokal.js) agar hasil di halaman /kalkulator dan /chat
 // 100% konsisten, bebas duplikasi algoritma, dan mudah diuji.
 // ============================================================================
-import { hitungFaraidDetail } from '../../api/lib/faraidhLokal.js'
+import { hitungFaraidDetail } from '../../lib/faraidhLokal.js'
 
 // Metadata informasi & dalil syariat per ahli waris
 export const INFO_AHLI_WARIS = {

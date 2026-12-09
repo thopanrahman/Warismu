@@ -12,7 +12,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buatHandlerChat, deteksiPertanyaanEdukasi } from '../api/chat.js'
-import { ekstrakData, mockResponse } from '../api/lib/llmRouter.js'
+import { ekstrakData, mockResponse } from '../lib/llmRouter.js'
 
 function panggilChat(handler, { method = 'POST', body = {} } = {}) {
   return new Promise((resolve) => {

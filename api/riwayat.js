@@ -8,8 +8,8 @@
 //   DELETE /api/riwayat          → { dihapus: n } hapus semua     (UC-15)
 //
 // Wajib header Authorization: Bearer <token>.
-import { tanya } from './lib/db.js'
-import { penggunaDariPermintaan, konfigurasiKurang } from './lib/auth.js'
+import { tanya } from '../lib/db.js'
+import { penggunaDariPermintaan, konfigurasiKurang } from '../lib/auth.js'
 
 const MAKS_SESI = 50
 const MAKS_PESAN = 200

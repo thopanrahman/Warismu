@@ -1,8 +1,8 @@
 // POST /api/laporan — UC-14 Melaporkan Jawaban AI.
 // Body: { alasan? } → 201 { ok: true, laporan: { id, status } }
 // Wajib header Authorization: Bearer <token>.
-import { tanya } from './lib/db.js'
-import { penggunaDariPermintaan, konfigurasiKurang } from './lib/auth.js'
+import { tanya } from '../lib/db.js'
+import { penggunaDariPermintaan, konfigurasiKurang } from '../lib/auth.js'
 
 export function buatHandlerLaporan(deps = {}) {
   const queryFn = deps.queryFn || tanya

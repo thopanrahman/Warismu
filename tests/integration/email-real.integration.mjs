@@ -12,7 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { apakahProviderEmailSiap, kirimEmailResetPassword } from '../../api/lib/mailer.js'
+import { apakahProviderEmailSiap, kirimEmailResetPassword } from '../../lib/mailer.js'
 
 function muatEnvLokal() {
   const berkas = path.resolve(process.cwd(), '.env.local')
