@@ -156,7 +156,8 @@ function buatDbDonasiMock() {
     donations,
     events,
     queryFn: query,
-    transaksiFn: async (fn) => fn({ query }),
+    // Selaras dengan lib/db.js: dalamTransaksi meneruskan fungsi query `q(sql, params)`
+    transaksiFn: async (fn) => fn(query),
   }
 }
 

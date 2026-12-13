@@ -165,6 +165,12 @@ async function bukaSnapCheckout(token, orderId, redirectUrl = '') {
         masukModeStatus(orderId, { polling: true })
       },
       onError() {
+        // Jika popup Snap gagal diinisialisasi namun redirectUrl resmi Midtrans tersedia,
+        // arahkan ke halaman checkout Midtrans resmi agar pengguna tetap bisa menyelesaikan pembayaran.
+        if (redirectUrl) {
+          window.location.assign(redirectUrl)
+          return
+        }
         masukModeStatus(orderId, { polling: false })
       },
       onClose() {

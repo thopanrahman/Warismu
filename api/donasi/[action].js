@@ -308,8 +308,8 @@ export function buatHandlerDonasi({
     const payloadAman = sanitasiPayloadWebhook(body)
 
     try {
-      const hasil = await transaksiFn(async (klien) => {
-        const cari = await klien.query(
+      const hasil = await transaksiFn(async (q) => {
+        const cari = await q(
           `SELECT id, order_id, amount, payment_status, paid_at
              FROM donations
             WHERE order_id = $1
@@ -324,7 +324,7 @@ export function buatHandlerDonasi({
         const row = cari.rows[0]
 
         if (!apakahNominalCocok(grossAmount, row.amount)) {
-          await klien.query(
+          await q(
             `INSERT INTO donation_events (donation_id, event_type, transaction_status, payload)
              VALUES ($1, 'webhook', $2, $3::jsonb)`,
             [row.id, 'amount_mismatch', JSON.stringify({ ...payloadAman, rejected: 'amount_mismatch' })],
@@ -338,7 +338,7 @@ export function buatHandlerDonasi({
         const statusBaru = tentukanStatusBaru(row.payment_status, statusKandidat)
         const jadiPaid = statusBaru === 'paid' && !row.paid_at
 
-        await klien.query(
+        await q(
           `UPDATE donations
               SET payment_status = $2,
                   payment_type = COALESCE($3, payment_type),
@@ -352,7 +352,7 @@ export function buatHandlerDonasi({
           [row.id, statusBaru, paymentType, transactionId, transactionStatus, fraudStatus || null, jadiPaid],
         )
 
-        await klien.query(
+        await q(
           `INSERT INTO donation_events (donation_id, event_type, transaction_status, payload)
            VALUES ($1, 'webhook', $2, $3::jsonb)`,
           [row.id, transactionStatus, JSON.stringify(payloadAman)],
