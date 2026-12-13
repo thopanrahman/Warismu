@@ -70,7 +70,7 @@ const tahun = new Date().getFullYear()
             </li>
             <li>
               <RouterLink to="/donasi" class="hover:text-white transition-colors">
-                Dukung WarisMu
+                Dukung Pengembangan WarisMu
               </RouterLink>
             </li>
             <li>

@@ -504,11 +504,22 @@ test('DON-14 & DON-15: Hash routing order_id, lazy Snap.js Sandbox, navigasi Nav
   const indexHtml = fs.readFileSync(path.join(AKAR, 'index.html'), 'utf8')
   assert.equal(indexHtml.includes('snap.js'), false, 'snap.js wajib lazy-load, bukan statis di index.html')
 
-  // Navbar & Footer memiliki tautan donasi
+  // Navbar bebas menu Donasi/Dukung, sedangkan Beranda & Footer menyediakan akses proporsional ke /donasi
   const navbar = fs.readFileSync(path.join(AKAR, 'src/components/Navbar.vue'), 'utf8')
   const footer = fs.readFileSync(path.join(AKAR, 'src/components/Footer.vue'), 'utf8')
-  assert.ok(navbar.includes("path: '/donasi'") && navbar.includes("label: 'Dukung'"))
-  assert.ok(footer.includes('to="/donasi"') && footer.includes('Dukung WarisMu'))
+  const home = fs.readFileSync(path.join(AKAR, 'src/pages/HomePage.vue'), 'utf8')
+  const routerSrc = fs.readFileSync(path.join(AKAR, 'src/router/index.js'), 'utf8')
+  assert.equal(navbar.includes('/donasi'), false, 'Navbar tidak boleh menampilkan menu khusus Donasi/Dukung')
+  assert.ok(routerSrc.includes("path: '/donasi'"), 'Route /donasi harus tetap aktif')
+  assert.ok(
+    home.includes('Dukung Pengembangan WarisMu') && home.includes('to="/donasi"') && home.includes('Dukung WarisMu'),
+    'HomePage wajib memuat section Dukung Pengembangan WarisMu dengan tombol menuju /donasi',
+  )
+  assert.ok(
+    footer.includes('to="/donasi"') && footer.includes('Dukung Pengembangan WarisMu'),
+    'Footer wajib memuat tautan Dukung Pengembangan WarisMu menuju /donasi',
+  )
+  assert.equal((footer.match(/to="\/donasi"/g) || []).length, 1, 'Footer tidak boleh memiliki tautan /donasi ganda')
 
   // Pastikan MIDTRANS_SERVER_KEY tidak pernah direferensikan di seluruh folder src/
   function cekFolderSrc(dir) {

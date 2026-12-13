@@ -45,7 +45,6 @@ const tautan = [
   { path: '/panduan', label: 'Panduan' },
   { path: '/tentang', label: 'Tentang' },
   { path: '/kontak', label: 'Kontak' },
-  { path: '/donasi', label: 'Dukung' },
 ]
 
 function sinkronPengguna() {
