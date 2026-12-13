@@ -20,7 +20,12 @@ import {
   validasiKonfigurasiMidtrans,
   verifikasiSignatureMidtrans,
 } from '../lib/midtrans.js'
-import { ekstrakOrderIdDariLokasi, formatRupiah, urlSnapScript } from '../src/lib/midtransSnap.js'
+import {
+  bolehTampilFloatingDonasi,
+  ekstrakOrderIdDariLokasi,
+  formatRupiah,
+  urlSnapScript,
+} from '../src/lib/midtransSnap.js'
 
 const AKAR = process.cwd()
 const ENV_SANDBOX = {
@@ -520,6 +525,38 @@ test('DON-14 & DON-15: Hash routing order_id, lazy Snap.js Sandbox, navigasi Nav
     'Footer wajib memuat tautan Dukung Pengembangan WarisMu menuju /donasi',
   )
   assert.equal((footer.match(/to="\/donasi"/g) || []).length, 1, 'Footer tidak boleh memiliki tautan /donasi ganda')
+
+  // DON-16: FloatingDonateButton tampil pada halaman yang diizinkan dan sembunyi pada Chat, Detail Panduan, & Donasi
+  assert.equal(bolehTampilFloatingDonasi({ path: '/', name: 'home', meta: {} }), true)
+  assert.equal(bolehTampilFloatingDonasi({ path: '/kalkulator', name: 'kalkulator', meta: {} }), true)
+  assert.equal(bolehTampilFloatingDonasi({ path: '/panduan', name: 'panduan', meta: {} }), true)
+  assert.equal(bolehTampilFloatingDonasi({ path: '/tentang', name: 'tentang', meta: {} }), true)
+  assert.equal(bolehTampilFloatingDonasi({ path: '/kontak', name: 'kontak', meta: {} }), true)
+  assert.equal(bolehTampilFloatingDonasi({ path: '/chat', name: 'chat', meta: { tanpaTombolDonasi: true } }), false)
+  assert.equal(bolehTampilFloatingDonasi({ path: '/chat/sesi-123', name: 'chat-session', meta: {} }), false)
+  assert.equal(
+    bolehTampilFloatingDonasi({
+      path: '/panduan/1',
+      name: 'panduan-detail',
+      meta: { tanpaTombolDonasi: true },
+    }),
+    false,
+  )
+  assert.equal(
+    bolehTampilFloatingDonasi({
+      path: '/nested/child',
+      name: 'nested',
+      meta: {},
+      matched: [{ meta: { tanpaTombolDonasi: true } }, { meta: {} }],
+    }),
+    false,
+  )
+  assert.equal(bolehTampilFloatingDonasi({ path: '/donasi', name: 'donasi', meta: { tanpaTombolDonasi: true } }), false)
+
+  const appVue = fs.readFileSync(path.join(AKAR, 'src/App.vue'), 'utf8')
+  const floatingVue = fs.readFileSync(path.join(AKAR, 'src/components/FloatingDonateButton.vue'), 'utf8')
+  assert.ok(appVue.includes('FloatingDonateButton') && appVue.includes('bolehTampilFloatingDonasi'))
+  assert.ok(floatingVue.includes('to="/donasi"') && floatingVue.includes('Dukung WarisMu'))
 
   // Pastikan MIDTRANS_SERVER_KEY tidak pernah direferensikan di seluruh folder src/
   function cekFolderSrc(dir) {

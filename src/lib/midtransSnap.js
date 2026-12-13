@@ -11,6 +11,28 @@ export const MAKS_PESAN_DONATUR = 300
 export const NAMA_DONATUR_DEFAULT = 'Hamba Allah'
 const ORDER_ID_RE = /^WMU-DON-[A-Z0-9-]{8,48}$/
 const TIMEOUT_API_MS = 18_000
+const NAMA_ROUTE_TANPA_FLOATING_DONASI = new Set(['chat', 'panduan-detail', 'donasi'])
+
+// Menentukan apakah FloatingDonateButton boleh tampil pada route aktif.
+// Memeriksa seluruh matched route (mendukung nested route), nama route, dan pola path.
+export function bolehTampilFloatingDonasi(route) {
+  if (!route) return false
+  if (route.meta?.tanpaTombolDonasi) return false
+  if (Array.isArray(route.matched) && route.matched.some((r) => r?.meta?.tanpaTombolDonasi)) {
+    return false
+  }
+  const nama = String(route.name || '').trim().toLowerCase()
+  if (NAMA_ROUTE_TANPA_FLOATING_DONASI.has(nama)) return false
+
+  const jalur = String(route.path || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\/+$/, '')
+  if (jalur === '/chat' || jalur.startsWith('/chat/')) return false
+  if (jalur.startsWith('/panduan/')) return false
+  if (jalur === '/donasi' || jalur.startsWith('/donasi/')) return false
+  return true
+}
 
 let janjiSnapScript = null
 
