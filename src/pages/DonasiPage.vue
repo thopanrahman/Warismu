@@ -5,16 +5,15 @@ import DonasiStatusCard from '../components/DonasiStatusCard.vue'
 import { ambilPengguna } from '../lib/akun.js'
 import {
   ambilStatusDonasi,
+  arahkanKeCheckoutMidtrans,
   buatIdempotencyKey,
   ekstrakOrderIdDariLokasi,
   formatRupiah,
   kirimBuatDonasi,
-  konfigurasiSnapFrontend,
   MAKS_NAMA_DONATUR,
   MAKS_PESAN_DONATUR,
   MAX_DONASI,
   MIN_DONASI,
-  muatSnapScript,
   NAMA_DONATUR_DEFAULT,
   PRESET_DONASI,
 } from '../lib/midtransSnap.js'
@@ -34,7 +33,6 @@ const galatForm = ref('')
 
 // State tampilan hasil transaksi terverifikasi backend
 const orderIdAktif = ref('')
-const snapTokenSesi = ref('')
 const redirectUrlSesi = ref('')
 const transaksiTerverifikasi = ref(null)
 const sedangCekStatus = ref(false)
@@ -141,52 +139,17 @@ function masukModeStatus(orderId, { polling = true } = {}) {
   periksaStatusBackend(orderId, { lanjutPolling: polling })
 }
 
-async function bukaSnapCheckout(token, orderId, redirectUrl = '') {
-  const { clientKey, isProduction } = konfigurasiSnapFrontend()
-  if (!clientKey) {
-    if (redirectUrl) {
-      window.location.assign(redirectUrl)
-      return
-    }
-    galatForm.value =
-      'Client Key Midtrans belum dikonfigurasi pada lingkungan ini. Hubungi pengelola untuk mengaktifkan checkout Sandbox.'
-    return
+function bukaHostedSnapRedirect(redirectUrl) {
+  const hasil = arahkanKeCheckoutMidtrans(redirectUrl)
+  if (!hasil.ok) {
+    galatForm.value = hasil.error
+    return false
   }
-
-  try {
-    const snap = await muatSnapScript({ clientKey, isProduction })
-    snap.pay(token, {
-      // PENTING: Callback frontend TIDAK dianggap bukti lunas.
-      // Seluruh status akhir diverifikasi melalui backend (/api/donasi/status & webhook).
-      onSuccess() {
-        masukModeStatus(orderId, { polling: true })
-      },
-      onPending() {
-        masukModeStatus(orderId, { polling: true })
-      },
-      onError() {
-        // Jika popup Snap gagal diinisialisasi namun redirectUrl resmi Midtrans tersedia,
-        // arahkan ke halaman checkout Midtrans resmi agar pengguna tetap bisa menyelesaikan pembayaran.
-        if (redirectUrl) {
-          window.location.assign(redirectUrl)
-          return
-        }
-        masukModeStatus(orderId, { polling: false })
-      },
-      onClose() {
-        masukModeStatus(orderId, { polling: false })
-      },
-    })
-  } catch (err) {
-    if (redirectUrl) {
-      window.location.assign(redirectUrl)
-      return
-    }
-    galatForm.value = err?.message || 'Gagal membuka jendela pembayaran Midtrans Snap.'
-  }
+  return true
 }
 
 async function lanjutkanDonasi() {
+  if (sedangMemproses.value) return
   galatForm.value = ''
   if (validasiNominalPesan.value) {
     galatForm.value = validasiNominalPesan.value
@@ -202,6 +165,7 @@ async function lanjutkanDonasi() {
   }
 
   sedangMemproses.value = true
+  let sedangDialihkan = false
   try {
     const res = await kirimBuatDonasi({
       amount: nominalAktif.value,
@@ -210,24 +174,25 @@ async function lanjutkanDonasi() {
       idempotencyKey: idempotencyKey.value,
     })
 
-    if (!res.ok || !res.data?.orderId || !res.data?.snapToken) {
+    if (!res.ok || !res.data?.orderId) {
       galatForm.value = res.data?.error || 'Belum dapat menyiapkan transaksi donasi. Silakan coba lagi.'
       return
     }
 
-    orderIdAktif.value = res.data.orderId
-    snapTokenSesi.value = res.data.snapToken
-    redirectUrlSesi.value = res.data.redirectUrl || ''
-    await bukaSnapCheckout(res.data.snapToken, res.data.orderId, res.data.redirectUrl)
+    const redirectUrl = String(res.data.redirectUrl || '').trim()
+    redirectUrlSesi.value = redirectUrl
+    sedangDialihkan = bukaHostedSnapRedirect(redirectUrl)
   } finally {
-    sedangMemproses.value = false
+    // Pertahankan status memproses saat browser sedang berpindah ke halaman pembayaran Midtrans
+    if (!sedangDialihkan) {
+      sedangMemproses.value = false
+    }
   }
 }
 
 function mulaiDonasiBaru() {
   hentikanPolling()
   orderIdAktif.value = ''
-  snapTokenSesi.value = ''
   redirectUrlSesi.value = ''
   transaksiTerverifikasi.value = null
   galatStatus.value = ''
@@ -254,11 +219,6 @@ function cekOrderDariUrl() {
 onMounted(() => {
   pengguna.value = ambilPengguna()
   cekOrderDariUrl()
-  // Pra-muat Snap.js secara lazy hanya di halaman /donasi bila Client Key sudah tersedia
-  const cfg = konfigurasiSnapFrontend()
-  if (cfg.clientKey && !orderIdAktif.value) {
-    muatSnapScript(cfg).catch(() => {})
-  }
 })
 
 watch(
@@ -301,9 +261,9 @@ onUnmounted(() => {
         :transaksi="transaksiTerverifikasi"
         :sedang-memverifikasi="sedangCekStatus"
         :galat="galatStatus"
-        :bisa-lanjutkan-snap="Boolean(snapTokenSesi)"
+        :bisa-lanjutkan-snap="Boolean(redirectUrlSesi)"
         @cek-ulang="periksaStatusBackend(orderIdAktif, { lanjutPolling: false })"
-        @lanjutkan-snap="bukaSnapCheckout(snapTokenSesi, orderIdAktif, redirectUrlSesi)"
+        @lanjutkan-snap="bukaHostedSnapRedirect(redirectUrlSesi)"
         @donasi-baru="mulaiDonasiBaru"
       />
 

@@ -21,10 +21,12 @@ import {
   verifikasiSignatureMidtrans,
 } from '../lib/midtrans.js'
 import {
+  arahkanKeCheckoutMidtrans,
   bolehTampilFloatingDonasi,
   ekstrakOrderIdDariLokasi,
   formatRupiah,
   urlSnapScript,
+  validasiUrlRedirectMidtrans,
 } from '../src/lib/midtransSnap.js'
 
 const AKAR = process.cwd()
@@ -571,4 +573,81 @@ test('DON-14 & DON-15: Hash routing order_id, lazy Snap.js Sandbox, navigasi Nav
     }
   }
   cekFolderSrc(path.join(AKAR, 'src'))
+})
+
+// ============================================================================
+// DON-17: Migrasi Checkout Utama ke Hosted Snap Redirect (redirectUrl)
+// ============================================================================
+test('DON-17: Checkout memakai Hosted Snap Redirect (redirectUrl), tanpa window.snap.pay(), aman tanpa redirectUrl, & tahan gagal/klik ganda', async () => {
+  const donasiVue = fs.readFileSync(path.join(AKAR, 'src/pages/DonasiPage.vue'), 'utf8')
+
+  // 1. DonasiPage.vue tidak lagi memakai embedded popup snap.pay() atau muatSnapScript()
+  assert.equal(donasiVue.includes('snap.pay('), false, 'DonasiPage.vue tidak boleh lagi memanggil snap.pay()')
+  assert.equal(donasiVue.includes('muatSnapScript'), false, 'DonasiPage.vue tidak boleh lagi memuat embedded Snap script')
+  assert.equal(donasiVue.includes('checkout Sandbox'), false, 'Pesan error tidak boleh menyebut checkout Sandbox')
+  assert.ok(
+    donasiVue.includes('arahkanKeCheckoutMidtrans') && donasiVue.includes('res.data.redirectUrl'),
+    'DonasiPage.vue wajib mengarahkan checkout menggunakan redirectUrl resmi dari backend',
+  )
+  assert.ok(
+    donasiVue.includes('if (sedangMemproses.value) return'),
+    'DonasiPage.vue wajib mencegah klik berulang saat transaksi sedang diproses',
+  )
+
+  // 2. Validasi URL Hosted Snap Redirect resmi Midtrans (Sandbox & Production)
+  let tujuanNavigasi = ''
+  const navMock = (u) => {
+    tujuanNavigasi = u
+  }
+
+  const rSandbox = arahkanKeCheckoutMidtrans(
+    'https://app.sandbox.midtrans.com/snap/v4/redirection/abc-123',
+    { navigasiFn: navMock },
+  )
+  assert.equal(rSandbox.ok, true)
+  assert.equal(tujuanNavigasi, 'https://app.sandbox.midtrans.com/snap/v4/redirection/abc-123')
+
+  const rProd = arahkanKeCheckoutMidtrans(
+    'https://app.midtrans.com/snap/v4/redirection/xyz-789',
+    { navigasiFn: navMock },
+  )
+  assert.equal(rProd.ok, true)
+  assert.equal(tujuanNavigasi, 'https://app.midtrans.com/snap/v4/redirection/xyz-789')
+
+  // 3. Respons tanpa redirectUrl atau URL tidak tepercaya ditolak dengan aman tanpa navigasi
+  let dipanggilSaatInvalid = false
+  const navInvalid = () => {
+    dipanggilSaatInvalid = true
+  }
+  for (const buruk of ['', null, undefined, 'https://evil.example/pay', 'javascript:alert(1)', 'http://app.sandbox.midtrans.com/snap/v4/redirection/a']) {
+    assert.equal(validasiUrlRedirectMidtrans(buruk), '')
+    const res = arahkanKeCheckoutMidtrans(buruk, { navigasiFn: navInvalid })
+    assert.equal(res.ok, false)
+    assert.ok(res.error.includes('Tautan halaman pembayaran tidak tersedia'))
+  }
+  assert.equal(dipanggilSaatInvalid, false)
+
+  // 4. Kegagalan pembuatan transaksi di backend mengembalikan error aman & menandai record failed
+  const db = buatDbDonasiMock()
+  const handlerGagal = buatHandlerDonasi({
+    queryFn: db.queryFn,
+    transaksiFn: db.transaksiFn,
+    buatSnapFn: async () => ({
+      ok: false,
+      code: 'MIDTRANS_SNAP_ERROR',
+      httpStatus: 502,
+      error: 'Gagal membuat sesi pembayaran di Midtrans. Silakan coba beberapa saat lagi.',
+    }),
+    cekRateLimitFn: rlLolos,
+    penggunaFn: () => null,
+    env: ENV_SANDBOX,
+  })
+  const rFail = await panggilApi(
+    handlerGagal,
+    { url: '/api/donasi/create', body: { amount: 10000, idempotencyKey: 'don_fail_test_01' } },
+    'create',
+  )
+  assert.equal(rFail.status, 502)
+  assert.equal(rFail.data.code, 'MIDTRANS_SNAP_ERROR')
+  assert.ok(rFail.data.error.includes('Gagal membuat sesi pembayaran'))
 })
