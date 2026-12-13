@@ -8,6 +8,7 @@ const props = defineProps({
   sedangMemverifikasi: { type: Boolean, default: false },
   galat: { type: String, default: '' },
   bisaLanjutkanSnap: { type: Boolean, default: false },
+  modeSimulasi: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['cek-ulang', 'lanjutkan-snap', 'donasi-baru'])
@@ -27,6 +28,17 @@ const tampilan = computed(() => {
     }
   }
   if (status.value === 'paid') {
+    if (props.modeSimulasi) {
+      return {
+        ikon: 'fa-solid fa-circle-check',
+        badge: 'SIMULASI TERVERIFIKASI',
+        badgeKelas: 'bg-forest-100 text-forest-900',
+        ikonKelas: 'bg-forest-900 text-white',
+        judul: 'Simulasi Pembayaran Berhasil Diverifikasi',
+        deskripsi:
+          'Transaksi simulasi Midtrans Sandbox telah terverifikasi melalui notifikasi webhook resmi server. Tidak ada uang sungguhan yang berpindah.',
+      }
+    }
     return {
       ikon: 'fa-solid fa-circle-check',
       badge: 'BERHASIL TERVERIFIKASI',
@@ -159,13 +171,25 @@ const waktuBayar = computed(() => {
       </div>
     </div>
 
-    <!-- Catatan Verifikasi Server -->
-    <p class="text-xs text-ink-500 flex items-start gap-2 leading-relaxed">
-      <i class="fa-solid fa-shield-halved text-forest-700 mt-0.5 shrink-0" aria-hidden="true"></i>
-      <span>
-        Status pembayaran di atas diverifikasi langsung dari catatan server backend WarisMu dan notifikasi resmi Midtrans.
-      </span>
-    </p>
+    <!-- Catatan Verifikasi Server & Mode Simulasi -->
+    <div class="space-y-2">
+      <p
+        v-if="modeSimulasi"
+        data-testid="status-sandbox-note"
+        class="text-xs text-dalil-700 bg-dalil-50 border border-dalil-200/80 rounded-xl px-3.5 py-2.5 flex items-start gap-2 leading-relaxed"
+      >
+        <i class="fa-solid fa-circle-info text-dalil-600 mt-0.5 shrink-0" aria-hidden="true"></i>
+        <span>
+          <strong>Mode Simulasi Midtrans Sandbox:</strong> Transaksi ini bersifat simulasi untuk demonstrasi dan tidak melibatkan perpindahan uang sungguhan.
+        </span>
+      </p>
+      <p class="text-xs text-ink-500 flex items-start gap-2 leading-relaxed">
+        <i class="fa-solid fa-shield-halved text-forest-700 mt-0.5 shrink-0" aria-hidden="true"></i>
+        <span>
+          Status pembayaran di atas diverifikasi langsung dari catatan server backend WarisMu dan notifikasi webhook resmi Midtrans.
+        </span>
+      </p>
+    </div>
 
     <!-- Tombol Aksi -->
     <div class="flex flex-wrap items-center gap-3 pt-2">

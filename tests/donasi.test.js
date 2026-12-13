@@ -594,7 +594,7 @@ test('DON-17: Checkout memakai Hosted Snap Redirect (redirectUrl), tanpa window.
     'DonasiPage.vue wajib mencegah klik berulang saat transaksi sedang diproses',
   )
 
-  // 2. Validasi URL Hosted Snap Redirect resmi Midtrans (Sandbox & Production)
+  // 2. Validasi URL Hosted Snap Redirect resmi Midtrans ketat sesuai mode aktif (Sandbox vs Production)
   let tujuanNavigasi = ''
   const navMock = (u) => {
     tujuanNavigasi = u
@@ -602,17 +602,31 @@ test('DON-17: Checkout memakai Hosted Snap Redirect (redirectUrl), tanpa window.
 
   const rSandbox = arahkanKeCheckoutMidtrans(
     'https://app.sandbox.midtrans.com/snap/v4/redirection/abc-123',
-    { navigasiFn: navMock },
+    { navigasiFn: navMock, isProduction: false },
   )
   assert.equal(rSandbox.ok, true)
   assert.equal(tujuanNavigasi, 'https://app.sandbox.midtrans.com/snap/v4/redirection/abc-123')
 
+  // Mode Sandbox WAJIB menolak host Production (app.midtrans.com)
+  const rSandboxRejectProd = arahkanKeCheckoutMidtrans(
+    'https://app.midtrans.com/snap/v4/redirection/xyz-789',
+    { navigasiFn: navMock, isProduction: false },
+  )
+  assert.equal(rSandboxRejectProd.ok, false)
+
   const rProd = arahkanKeCheckoutMidtrans(
     'https://app.midtrans.com/snap/v4/redirection/xyz-789',
-    { navigasiFn: navMock },
+    { navigasiFn: navMock, isProduction: true },
   )
   assert.equal(rProd.ok, true)
   assert.equal(tujuanNavigasi, 'https://app.midtrans.com/snap/v4/redirection/xyz-789')
+
+  // Mode Production WAJIB menolak host Sandbox (app.sandbox.midtrans.com)
+  const rProdRejectSandbox = arahkanKeCheckoutMidtrans(
+    'https://app.sandbox.midtrans.com/snap/v4/redirection/abc-123',
+    { navigasiFn: navMock, isProduction: true },
+  )
+  assert.equal(rProdRejectSandbox.ok, false)
 
   // 3. Respons tanpa redirectUrl atau URL tidak tepercaya ditolak dengan aman tanpa navigasi
   let dipanggilSaatInvalid = false
@@ -650,4 +664,22 @@ test('DON-17: Checkout memakai Hosted Snap Redirect (redirectUrl), tanpa window.
   assert.equal(rFail.status, 502)
   assert.equal(rFail.data.code, 'MIDTRANS_SNAP_ERROR')
   assert.ok(rFail.data.error.includes('Gagal membuat sesi pembayaran'))
+})
+
+// ============================================================================
+// DON-18: Keterangan Simulasi Midtrans Sandbox yang Jelas pada Halaman Donasi
+// ============================================================================
+test('DON-18: Halaman /donasi dan kartu status menampilkan informasi simulasi Midtrans Sandbox dengan jelas', () => {
+  const donasiVue = fs.readFileSync(path.join(AKAR, 'src/pages/DonasiPage.vue'), 'utf8')
+  const statusVue = fs.readFileSync(path.join(AKAR, 'src/components/DonasiStatusCard.vue'), 'utf8')
+
+  assert.ok(donasiVue.includes('data-testid="donasi-sandbox-notice"'))
+  assert.ok(donasiVue.includes('Midtrans Sandbox'))
+  assert.ok(donasiVue.includes('tidak ada uang sungguhan'))
+  assert.ok(donasiVue.includes('notifikasi webhook resmi Midtrans terverifikasi'))
+  assert.ok(donasiVue.includes(':mode-simulasi="modeSimulasiSandbox"'))
+
+  assert.ok(statusVue.includes('SIMULASI TERVERIFIKASI'))
+  assert.ok(statusVue.includes('Simulasi Pembayaran Berhasil Diverifikasi'))
+  assert.ok(statusVue.includes('Tidak ada uang sungguhan yang berpindah'))
 })

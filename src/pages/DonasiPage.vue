@@ -5,6 +5,7 @@ import DonasiStatusCard from '../components/DonasiStatusCard.vue'
 import { ambilPengguna } from '../lib/akun.js'
 import {
   ambilStatusDonasi,
+  apakahModeSimulasiSandbox,
   arahkanKeCheckoutMidtrans,
   buatIdempotencyKey,
   ekstrakOrderIdDariLokasi,
@@ -20,6 +21,7 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const modeSimulasiSandbox = apakahModeSimulasiSandbox()
 
 const pengguna = ref(ambilPengguna())
 const nominalTerpilih = ref(10_000)
@@ -253,6 +255,29 @@ onUnmounted(() => {
           <i class="fa-solid fa-heart text-dalil-500" aria-hidden="true"></i>
           <span>100% Sukarela · Tanpa login wajib · Tidak ada biaya langganan berulang</span>
         </div>
+
+        <!-- Pemberitahuan Mode Simulasi Midtrans Sandbox -->
+        <div
+          v-if="modeSimulasiSandbox"
+          data-testid="donasi-sandbox-notice"
+          role="note"
+          class="mt-5 p-4 sm:p-5 rounded-2xl bg-dalil-50/80 border border-dalil-200/90 flex items-start gap-3 text-ink-800 shadow-subtle"
+        >
+          <span
+            class="w-9 h-9 rounded-xl bg-dalil-100 text-dalil-700 grid place-items-center text-sm shrink-0 mt-0.5"
+            aria-hidden="true"
+          >
+            <i class="fa-solid fa-circle-info"></i>
+          </span>
+          <div class="space-y-1 text-xs sm:text-sm leading-relaxed">
+            <p class="font-bold text-forest-950">
+              Mode Simulasi Pembayaran (Midtrans Sandbox)
+            </p>
+            <p class="text-ink-700">
+              Halaman ini menggunakan <strong>Midtrans Sandbox</strong> untuk keperluan demonstrasi dan evaluasi. Seluruh transaksi bersifat simulasi sehingga <strong>tidak ada uang sungguhan yang berpindah atau terpotong</strong>. Status berhasil hanya ditampilkan setelah notifikasi webhook resmi Midtrans terverifikasi oleh server.
+            </p>
+          </div>
+        </div>
       </div>
 
       <!-- Mode Tampilan Hasil Transaksi Terverifikasi -->
@@ -262,6 +287,7 @@ onUnmounted(() => {
         :sedang-memverifikasi="sedangCekStatus"
         :galat="galatStatus"
         :bisa-lanjutkan-snap="Boolean(redirectUrlSesi)"
+        :mode-simulasi="modeSimulasiSandbox"
         @cek-ulang="periksaStatusBackend(orderIdAktif, { lanjutPolling: false })"
         @lanjutkan-snap="bukaHostedSnapRedirect(redirectUrlSesi)"
         @donasi-baru="mulaiDonasiBaru"

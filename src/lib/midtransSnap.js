@@ -12,16 +12,25 @@ export const NAMA_DONATUR_DEFAULT = 'Hamba Allah'
 const ORDER_ID_RE = /^WMU-DON-[A-Z0-9-]{8,48}$/
 const TIMEOUT_API_MS = 18_000
 const NAMA_ROUTE_TANPA_FLOATING_DONASI = new Set(['chat', 'panduan-detail', 'donasi'])
-const HOST_REDIRECT_MIDTRANS_RESMI = new Set(['app.sandbox.midtrans.com', 'app.midtrans.com'])
 
-// Validasi ketat bahwa redirectUrl berasal dari host resmi Midtrans Hosted Snap (HTTPS)
-export function validasiUrlRedirectMidtrans(urlMentah) {
+export function apakahModeSimulasiSandbox(isProduction = konfigurasiSnapFrontend().isProduction) {
+  return !isProduction
+}
+
+// Validasi ketat bahwa redirectUrl berasal dari host resmi Midtrans sesuai mode aktif:
+// - Mode Sandbox (isProduction === false): HANYA mengizinkan app.sandbox.midtrans.com
+// - Mode Production (isProduction === true): HANYA mengizinkan app.midtrans.com
+export function validasiUrlRedirectMidtrans(
+  urlMentah,
+  { isProduction = konfigurasiSnapFrontend().isProduction } = {},
+) {
   const teks = String(urlMentah || '').trim()
   if (!teks) return ''
   try {
     const parsed = new URL(teks)
     if (parsed.protocol !== 'https:') return ''
-    if (!HOST_REDIRECT_MIDTRANS_RESMI.has(parsed.hostname.toLowerCase())) return ''
+    const hostDiharapkan = isProduction ? 'app.midtrans.com' : 'app.sandbox.midtrans.com'
+    if (parsed.hostname.toLowerCase() !== hostDiharapkan) return ''
     return parsed.toString()
   } catch {
     return ''
@@ -31,13 +40,16 @@ export function validasiUrlRedirectMidtrans(urlMentah) {
 // Alur checkout utama: arahkan langsung ke Hosted Snap Redirect URL resmi dari backend
 export function arahkanKeCheckoutMidtrans(
   redirectUrl,
-  { navigasiFn = (url) => window.location.assign(url) } = {},
+  {
+    navigasiFn = (url) => window.location.assign(url),
+    isProduction = konfigurasiSnapFrontend().isProduction,
+  } = {},
 ) {
-  const urlValid = validasiUrlRedirectMidtrans(redirectUrl)
+  const urlValid = validasiUrlRedirectMidtrans(redirectUrl, { isProduction })
   if (!urlValid) {
     return {
       ok: false,
-      error: 'Tautan halaman pembayaran tidak tersedia dari server. Silakan coba kembali beberapa saat lagi.',
+      error: 'Tautan halaman pembayaran tidak tersedia atau tidak sesuai mode aktif. Silakan coba kembali beberapa saat lagi.',
     }
   }
   navigasiFn(urlValid)
