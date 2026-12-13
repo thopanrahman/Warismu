@@ -264,8 +264,10 @@ test('R6B-02 (F6-M01): vercel.json memasang CSP, X-Content-Type-Options, X-Frame
 
   const csp = petaHeader['Content-Security-Policy'] || ''
   assert.ok(csp.includes("default-src 'self'"), 'CSP wajib memuat default-src self')
-  assert.ok(csp.includes("script-src 'self'"), 'CSP wajib membatasi script-src ke self')
+  assert.ok(csp.includes("script-src 'self'"), 'CSP wajib membatasi script-src ke self + allowlist resmi')
+  assert.ok(csp.includes('https://app.sandbox.midtrans.com'), 'CSP wajib mengizinkan Midtrans Snap Sandbox')
   assert.equal(csp.includes('unsafe-eval'), false, 'CSP tidak boleh mengizinkan unsafe-eval')
+  assert.equal(csp.includes(' *'), false, 'CSP tidak boleh menggunakan wildcard global *')
   assert.ok(csp.includes('https://fonts.googleapis.com'), 'CSP style-src wajib kompatibel Google Fonts')
   assert.ok(csp.includes('https://fonts.gstatic.com'), 'CSP font-src wajib kompatibel Google Fonts')
   assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP wajib mencegah clickjacking via frame-ancestors none')

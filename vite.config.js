@@ -168,7 +168,7 @@ function apiLokalDev() {
       server.httpServer?.once('listening', () => {
         const { logger } = server.config
         const tanda = (kunci) => (process.env[kunci] ? 'terisi' : 'KOSONG')
-        logger.info('  API lokal: /api/chat + /api/auth/* + /api/riwayat + /api/laporan + /api/kontak aktif')
+        logger.info('  API lokal: /api/chat + /api/auth/* + /api/donasi/* + /api/riwayat + /api/laporan + /api/kontak aktif')
         logger.info(
           `  Kunci api : GEMINI ${tanda('GEMINI_API_KEY')} | DEEPSEEK ${tanda('DEEPSEEK_API_KEY')} | OPENROUTER ${tanda('OPENROUTER_API_KEY')} | NVIDIA ${tanda('NVIDIA_API_KEY')} | OPENAI ${tanda('OPENAI_API_KEY')}`,
         )
@@ -178,6 +178,10 @@ function apiLokalDev() {
         const providerEmail = String(process.env.EMAIL_PROVIDER || 'google_apps_script').trim().toLowerCase()
         logger.info(
           `  Email     : PROVIDER ${providerEmail} | GOOGLE_APPS_SCRIPT_URL ${tanda('GOOGLE_APPS_SCRIPT_URL')} | GOOGLE_APPS_SCRIPT_SECRET ${tanda('GOOGLE_APPS_SCRIPT_SECRET')}`,
+        )
+        const modeMidtrans = String(process.env.MIDTRANS_IS_PRODUCTION || 'false').trim().toLowerCase() === 'true' ? 'PRODUCTION' : 'SANDBOX'
+        logger.info(
+          `  Midtrans  : MODE ${modeMidtrans} | MIDTRANS_SERVER_KEY ${tanda('MIDTRANS_SERVER_KEY')} | VITE_MIDTRANS_CLIENT_KEY ${tanda('VITE_MIDTRANS_CLIENT_KEY')}`,
         )
       })
     },

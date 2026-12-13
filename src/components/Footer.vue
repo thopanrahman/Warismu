@@ -69,6 +69,11 @@ const tahun = new Date().getFullYear()
               </RouterLink>
             </li>
             <li>
+              <RouterLink to="/donasi" class="hover:text-white transition-colors">
+                Dukung WarisMu
+              </RouterLink>
+            </li>
+            <li>
               <RouterLink to="/daftar" class="hover:text-white transition-colors">
                 Daftar Akun
               </RouterLink>

@@ -6,6 +6,7 @@ import AboutPage from '../pages/AboutPage.vue'
 import PanduanPage from '../pages/PanduanPage.vue'
 import PanduanDetailPage from '../pages/PanduanDetailPage.vue'
 import ContactPage from '../pages/ContactPage.vue'
+import DonasiPage from '../pages/DonasiPage.vue'
 import RegisterPage from '../pages/RegisterPage.vue'
 import LoginPage from '../pages/LoginPage.vue'
 import VerifyEmailPage from '../pages/VerifyEmailPage.vue'
@@ -28,6 +29,7 @@ const routes = [
     meta: { title: 'Detail Panduan' },
   },
   { path: '/kontak', name: 'kontak', component: ContactPage, meta: { title: 'Kontak' } },
+  { path: '/donasi', name: 'donasi', component: DonasiPage, meta: { title: 'Dukung Pengembangan WarisMu' } },
   { path: '/daftar', name: 'daftar', component: RegisterPage, meta: { title: 'Daftar Akun', guestOnly: true } },
   { path: '/masuk', name: 'masuk', component: LoginPage, meta: { title: 'Masuk', guestOnly: true } },
   {
