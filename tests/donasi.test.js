@@ -180,7 +180,7 @@ function panggilApi(handler, { method = 'POST', url = '/', headers = {}, body = 
   })
 }
 
-const rlLolos = async () => ({ diizinkan: true })
+const rlLolos = async () => ({ boleh: true, sisa: 9 })
 
 // ============================================================================
 // DON-01, DON-02, DON-03: Validasi Nominal & Input Tidak Valid

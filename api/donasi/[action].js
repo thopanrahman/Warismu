@@ -131,13 +131,13 @@ export function buatHandlerDonasi({
 
     const ip = ipDariPermintaan(req)
     try {
-      const rl = await cekRateLimitFn(`donasi:create:ip:${ip}`, {
-        maks: 10,
-        jendelaDetik: 15 * 60,
+      const rl = await cekRateLimitFn(
+        `donasi:create:ip:${ip}`,
+        { maks: 10, jendelaDetik: 15 * 60 },
         queryFn,
-      })
-      if (!rl.diizinkan) {
-        if (rl.cobaLagiDetik) res.setHeader('Retry-After', String(rl.cobaLagiDetik))
+      )
+      if (!rl.boleh) {
+        if (rl.retryAfterSeconds) res.setHeader('Retry-After', String(rl.retryAfterSeconds))
         return res.status(429).json({
           code: 'RATE_LIMITED',
           error: 'Terlalu banyak percobaan membuat donasi. Silakan coba beberapa menit lagi.',
@@ -378,13 +378,13 @@ export function buatHandlerDonasi({
 
     const ip = ipDariPermintaan(req)
     try {
-      const rl = await cekRateLimitFn(`donasi:status:ip:${ip}`, {
-        maks: 30,
-        jendelaDetik: 5 * 60,
+      const rl = await cekRateLimitFn(
+        `donasi:status:ip:${ip}`,
+        { maks: 30, jendelaDetik: 5 * 60 },
         queryFn,
-      })
-      if (!rl.diizinkan) {
-        if (rl.cobaLagiDetik) res.setHeader('Retry-After', String(rl.cobaLagiDetik))
+      )
+      if (!rl.boleh) {
+        if (rl.retryAfterSeconds) res.setHeader('Retry-After', String(rl.retryAfterSeconds))
         return res.status(429).json({
           code: 'RATE_LIMITED',
           error: 'Terlalu banyak permintaan cek status. Silakan tunggu sebentar.',
