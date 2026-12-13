@@ -131,6 +131,43 @@ const artikelUnggulan = daftarPanduan.slice(0, 3)
       </div>
     </section>
 
+    <!-- 5. Dukungan Pengembangan Sukarela -->
+    <section
+      data-testid="home-dukung-warismu"
+      class="pb-12 sm:pb-16 pt-2 bg-canvas"
+    >
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div
+          class="rounded-3xl bg-gradient-to-br from-cream via-paper to-sage-50 border border-forest-900/10 shadow-card p-6 sm:p-10 flex flex-col md:flex-row md:items-center justify-between gap-6 md:gap-10"
+        >
+          <div class="space-y-2.5 max-w-2xl">
+            <span
+              class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-dalil-50 border border-dalil-200/80 text-[11px] font-bold uppercase tracking-wider text-dalil-700"
+            >
+              <i class="fa-solid fa-heart text-dalil-500 text-[10px]" aria-hidden="true"></i>
+              <span>Dukungan Sukarela</span>
+            </span>
+            <h2 class="font-display text-2xl sm:text-3xl font-bold text-forest-950 tracking-tight leading-snug">
+              Dukung Pengembangan WarisMu
+            </h2>
+            <p class="text-ink-600 text-sm sm:text-base leading-relaxed">
+              WarisMu hadir untuk membantu masyarakat memahami pembagian warisan Islam dengan lebih mudah. Jika platform ini memberikan manfaat bagi Anda, dukungan sukarela Anda dapat membantu kami terus mengembangkan dan menyempurnakan WarisMu.
+            </p>
+          </div>
+          <div class="shrink-0">
+            <RouterLink
+              to="/donasi"
+              data-testid="home-cta-donasi"
+              class="w-full md:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl border border-forest-900/20 bg-white text-forest-900 font-bold text-sm hover:bg-forest-900 hover:text-white hover:border-forest-900 transition-all shadow-subtle"
+            >
+              <i class="fa-solid fa-hand-holding-heart text-xs text-dalil-500" aria-hidden="true"></i>
+              <span>Dukung WarisMu</span>
+            </RouterLink>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Modal Informasi Faraid -->
     <InfoModal :terbuka="modalTerbuka" @tutup="modalTerbuka = false" />
   </div>

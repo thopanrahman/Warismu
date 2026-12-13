@@ -6,6 +6,7 @@ import AboutPage from '../pages/AboutPage.vue'
 import PanduanPage from '../pages/PanduanPage.vue'
 import PanduanDetailPage from '../pages/PanduanDetailPage.vue'
 import ContactPage from '../pages/ContactPage.vue'
+import DonasiPage from '../pages/DonasiPage.vue'
 import RegisterPage from '../pages/RegisterPage.vue'
 import LoginPage from '../pages/LoginPage.vue'
 import VerifyEmailPage from '../pages/VerifyEmailPage.vue'
@@ -17,7 +18,12 @@ import { evaluasiPenjagaRute } from '../lib/routeGuard.js'
 const routes = [
   { path: '/', name: 'home', component: HomePage, meta: { title: 'Beranda' } },
   { path: '/kalkulator', name: 'kalkulator', component: KalkulatorPage, meta: { title: 'Kalkulator Faraid' } },
-  { path: '/chat', name: 'chat', component: ChatPage, meta: { title: 'Chat Konsultasi', tanpaFooter: true } },
+  {
+    path: '/chat',
+    name: 'chat',
+    component: ChatPage,
+    meta: { title: 'Chat Konsultasi', tanpaFooter: true, tanpaTombolDonasi: true },
+  },
   { path: '/tentang', name: 'tentang', component: AboutPage, meta: { title: 'Tentang' } },
   { path: '/panduan', name: 'panduan', component: PanduanPage, meta: { title: 'Panduan Faraid' } },
   {
@@ -25,9 +31,15 @@ const routes = [
     name: 'panduan-detail',
     component: PanduanDetailPage,
     props: true,
-    meta: { title: 'Detail Panduan' },
+    meta: { title: 'Detail Panduan', tanpaTombolDonasi: true },
   },
   { path: '/kontak', name: 'kontak', component: ContactPage, meta: { title: 'Kontak' } },
+  {
+    path: '/donasi',
+    name: 'donasi',
+    component: DonasiPage,
+    meta: { title: 'Dukung Pengembangan WarisMu', tanpaTombolDonasi: true },
+  },
   { path: '/daftar', name: 'daftar', component: RegisterPage, meta: { title: 'Daftar Akun', guestOnly: true } },
   { path: '/masuk', name: 'masuk', component: LoginPage, meta: { title: 'Masuk', guestOnly: true } },
   {

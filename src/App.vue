@@ -3,9 +3,12 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import Navbar from './components/Navbar.vue'
 import Footer from './components/Footer.vue'
+import FloatingDonateButton from './components/FloatingDonateButton.vue'
+import { bolehTampilFloatingDonasi } from './lib/midtransSnap.js'
 
 const route = useRoute()
 const tampilFooter = computed(() => !route.meta.tanpaFooter)
+const tampilTombolDonasi = computed(() => bolehTampilFloatingDonasi(route))
 </script>
 
 <template>
@@ -19,5 +22,6 @@ const tampilFooter = computed(() => !route.meta.tanpaFooter)
       </router-view>
     </main>
     <Footer v-if="tampilFooter" />
+    <FloatingDonateButton :tampil="tampilTombolDonasi" />
   </div>
 </template>

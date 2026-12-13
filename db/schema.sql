@@ -111,3 +111,43 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_created ON sessions (user_id, creat
 CREATE INDEX IF NOT EXISTS idx_reports_user_id ON reports (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_active_lookup ON auth_tokens (token_hash, purpose) WHERE used_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_active_user ON auth_sessions (user_id) WHERE revoked_at IS NULL;
+
+-- D9 | donations — catatan transaksi donasi sukarela WarisMu (Midtrans Snap)
+CREATE TABLE IF NOT EXISTS donations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id TEXT UNIQUE NOT NULL,
+  idempotency_key TEXT UNIQUE NOT NULL,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  donor_name TEXT NOT NULL DEFAULT 'Hamba Allah',
+  donor_message TEXT,
+  amount BIGINT NOT NULL CHECK (amount >= 5000 AND amount <= 50000000),
+  payment_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (payment_status IN ('pending', 'paid', 'failed', 'expired')),
+  payment_type TEXT,
+  transaction_id TEXT,
+  midtrans_transaction_status TEXT,
+  fraud_status TEXT,
+  snap_token TEXT,
+  snap_redirect_url TEXT,
+  last_synced_at TIMESTAMPTZ,
+  created_ip TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  paid_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_donations_status_created ON donations (payment_status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_donations_user_created ON donations (user_id, created_at DESC) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_donations_created_at ON donations (created_at DESC);
+
+-- D10 | donation_events — audit trail event pembayaran & webhook tersanitasi
+CREATE TABLE IF NOT EXISTS donation_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  donation_id UUID NOT NULL REFERENCES donations(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL CHECK (event_type IN ('create', 'webhook', 'status_sync')),
+  transaction_status TEXT NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_donation_events_donation_created ON donation_events (donation_id, created_at DESC);

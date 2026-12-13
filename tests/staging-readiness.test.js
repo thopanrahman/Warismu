@@ -62,7 +62,7 @@ function denganEnvSementara(patch, fn) {
 // ============================================================================
 // S5B-01: Deteksi Serverless Function Vercel & Relokasi Helper ke lib/
 // ============================================================================
-test('S5B-01: Folder api/ hanya berisi 7 endpoint Serverless Function valid (<= 12 Hobby limit) & semua helper ada di lib/', async () => {
+test('S5B-01: Folder api/ hanya berisi 8 endpoint Serverless Function valid (<= 12 Hobby limit) & semua helper ada di lib/', async () => {
   const dirApi = path.join(AKAR, 'api')
   const dirLib = path.join(AKAR, 'lib')
 
@@ -77,6 +77,7 @@ test('S5B-01: Folder api/ hanya berisi 7 endpoint Serverless Function valid (<= 
     'faraidhLokal.js',
     'llmRouter.js',
     'mailer.js',
+    'midtrans.js',
     'rateLimit.js',
   ]
   assert.deepEqual(kumpulkanFileJs(dirLib), helperDiharapkan)
@@ -91,6 +92,7 @@ test('S5B-01: Folder api/ hanya berisi 7 endpoint Serverless Function valid (<= 
     'auth/login.js',
     'auth/register.js',
     'chat.js',
+    'donasi/[action].js',
     'kontak.js',
     'laporan.js',
     'riwayat.js',
