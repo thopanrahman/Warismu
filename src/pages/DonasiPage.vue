@@ -250,33 +250,10 @@ onUnmounted(() => {
           Seluruh fitur utama WarisMu — Kalkulator Faraid, Konsultasi AI, dan Panduan Waris — dapat digunakan secara gratis tanpa paywall. Donasi bersifat sukarela untuk membantu biaya server, layanan AI, dan keberlanjutan edukasi hukum waris Islam.
         </p>
         <div
-          class="mt-5 inline-flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-xl bg-forest-50 border border-forest-900/10 text-xs font-semibold text-forest-900"
+          class="mt-5 inline-flex items-start sm:items-center gap-2 px-3.5 py-2 rounded-xl bg-forest-50 border border-forest-900/10 text-xs font-semibold text-forest-900 leading-relaxed"
         >
-          <i class="fa-solid fa-heart text-dalil-500" aria-hidden="true"></i>
-          <span>100% Sukarela · Tanpa login wajib · Tidak ada biaya langganan berulang</span>
-        </div>
-
-        <!-- Pemberitahuan Mode Simulasi Midtrans Sandbox -->
-        <div
-          v-if="modeSimulasiSandbox"
-          data-testid="donasi-sandbox-notice"
-          role="note"
-          class="mt-5 p-4 sm:p-5 rounded-2xl bg-dalil-50/80 border border-dalil-200/90 flex items-start gap-3 text-ink-800 shadow-subtle"
-        >
-          <span
-            class="w-9 h-9 rounded-xl bg-dalil-100 text-dalil-700 grid place-items-center text-sm shrink-0 mt-0.5"
-            aria-hidden="true"
-          >
-            <i class="fa-solid fa-circle-info"></i>
-          </span>
-          <div class="space-y-1 text-xs sm:text-sm leading-relaxed">
-            <p class="font-bold text-forest-950">
-              Mode Simulasi Pembayaran (Midtrans Sandbox)
-            </p>
-            <p class="text-ink-700">
-              Halaman ini menggunakan <strong>Midtrans Sandbox</strong> untuk keperluan demonstrasi dan evaluasi. Seluruh transaksi bersifat simulasi sehingga <strong>tidak ada uang sungguhan yang berpindah atau terpotong</strong>. Status berhasil hanya ditampilkan setelah notifikasi webhook resmi Midtrans terverifikasi oleh server.
-            </p>
-          </div>
+          <i class="fa-solid fa-heart text-dalil-500 mt-0.5 sm:mt-0 shrink-0" aria-hidden="true"></i>
+          <span>Dukungan Anda Membantu WarisMu Terus Berkembang · Sepenuhnya Sukarela · Fitur Utama Tetap Gratis</span>
         </div>
       </div>
 
@@ -293,7 +270,7 @@ onUnmounted(() => {
         @donasi-baru="mulaiDonasiBaru"
       />
 
-      <!-- Mode Formulir Donasi: 2 Kolom (7 Form + 5 Ringkasan & Keamanan) -->
+      <!-- Mode Formulir Donasi: 2 Kolom (7 Form + 5 Ringkasan) -->
       <div v-else class="grid gap-8 lg:grid-cols-12 items-start">
         <!-- Kolom Kiri: Formulir Donasi -->
         <form
@@ -428,8 +405,8 @@ onUnmounted(() => {
           </button>
         </form>
 
-        <!-- Kolom Kanan: Ringkasan Donasi & Informasi Keamanan -->
-        <div class="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
+        <!-- Kolom Kanan: Ringkasan Donasi -->
+        <div class="lg:col-span-5 lg:sticky lg:top-24">
           <!-- Ringkasan Donasi -->
           <div class="p-6 sm:p-8 rounded-3xl bg-forest-950 text-white shadow-float space-y-5">
             <div class="flex items-center justify-between gap-2">
@@ -464,33 +441,6 @@ onUnmounted(() => {
                 <span class="font-semibold text-forest-100 text-right">Pengembangan WarisMu</span>
               </div>
             </div>
-          </div>
-
-          <!-- Informasi Keamanan Pembayaran -->
-          <div class="p-6 rounded-2xl bg-white border border-forest-900/10 shadow-card space-y-3.5">
-            <div class="flex items-center gap-3">
-              <span class="w-10 h-10 rounded-xl bg-forest-50 text-forest-900 grid place-items-center text-base shrink-0">
-                <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
-              </span>
-              <div>
-                <h2 class="font-display font-bold text-base text-forest-950">Keamanan Pembayaran</h2>
-                <p class="text-xs text-ink-500">Diproses melalui Midtrans Snap</p>
-              </div>
-            </div>
-            <ul class="space-y-2 text-xs text-ink-600 leading-relaxed">
-              <li class="flex items-start gap-2">
-                <i class="fa-solid fa-check text-forest-700 mt-0.5 shrink-0" aria-hidden="true"></i>
-                <span>Pembayaran diproses secara terenkripsi oleh <strong>Midtrans</strong> (QRIS, e-wallet, Virtual Account, dan kanal resmi lainnya).</span>
-              </li>
-              <li class="flex items-start gap-2">
-                <i class="fa-solid fa-check text-forest-700 mt-0.5 shrink-0" aria-hidden="true"></i>
-                <span>WarisMu <strong>tidak pernah meminta atau menyimpan</strong> nomor kartu, CVV, PIN, maupun kata sandi perbankan Anda.</span>
-              </li>
-              <li class="flex items-start gap-2">
-                <i class="fa-solid fa-check text-forest-700 mt-0.5 shrink-0" aria-hidden="true"></i>
-                <span>Status donasi diverifikasi otomatis melalui notifikasi server-to-server resmi Midtrans.</span>
-              </li>
-            </ul>
           </div>
         </div>
       </div>

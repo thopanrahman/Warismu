@@ -667,16 +667,22 @@ test('DON-17: Checkout memakai Hosted Snap Redirect (redirectUrl), tanpa window.
 })
 
 // ============================================================================
-// DON-18: Keterangan Simulasi Midtrans Sandbox yang Jelas pada Halaman Donasi
+// DON-18: Tagline Sukarela & Penyederhanaan Tampilan Halaman Donasi
 // ============================================================================
-test('DON-18: Halaman /donasi dan kartu status menampilkan informasi simulasi Midtrans Sandbox dengan jelas', () => {
+test('DON-18: Halaman /donasi memakai tagline baru tanpa banner simulasi & kartu keamanan, kartu status tetap utuh', () => {
   const donasiVue = fs.readFileSync(path.join(AKAR, 'src/pages/DonasiPage.vue'), 'utf8')
   const statusVue = fs.readFileSync(path.join(AKAR, 'src/components/DonasiStatusCard.vue'), 'utf8')
 
-  assert.ok(donasiVue.includes('data-testid="donasi-sandbox-notice"'))
-  assert.ok(donasiVue.includes('Midtrans Sandbox'))
-  assert.ok(donasiVue.includes('tidak ada uang sungguhan'))
-  assert.ok(donasiVue.includes('notifikasi webhook resmi Midtrans terverifikasi'))
+  assert.ok(
+    donasiVue.includes(
+      'Dukungan Anda Membantu WarisMu Terus Berkembang · Sepenuhnya Sukarela · Fitur Utama Tetap Gratis',
+    ),
+  )
+  assert.equal(donasiVue.includes('100% Sukarela · Tanpa login wajib'), false)
+  assert.equal(donasiVue.includes('data-testid="donasi-sandbox-notice"'), false)
+  assert.equal(donasiVue.includes('Mode Simulasi Pembayaran (Midtrans Sandbox)'), false)
+  assert.equal(donasiVue.includes('Keamanan Pembayaran'), false)
+  assert.equal(donasiVue.includes('Diproses melalui Midtrans Snap'), false)
   assert.ok(donasiVue.includes(':mode-simulasi="modeSimulasiSandbox"'))
 
   assert.ok(statusVue.includes('SIMULASI TERVERIFIKASI'))
