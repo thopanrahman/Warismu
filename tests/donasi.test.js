@@ -667,9 +667,9 @@ test('DON-17: Checkout memakai Hosted Snap Redirect (redirectUrl), tanpa window.
 })
 
 // ============================================================================
-// DON-18: Tagline Sukarela & Penyederhanaan Tampilan Halaman Donasi
+// DON-18: Tagline Sukarela & Tampilan Konfirmasi Pembayaran Berhasil yang Bersih
 // ============================================================================
-test('DON-18: Halaman /donasi memakai tagline baru tanpa banner simulasi & kartu keamanan, kartu status tetap utuh', () => {
+test('DON-18: Halaman /donasi memakai tagline baru dan kartu status menampilkan konfirmasi bersih tanpa teks teknis berulang', () => {
   const donasiVue = fs.readFileSync(path.join(AKAR, 'src/pages/DonasiPage.vue'), 'utf8')
   const statusVue = fs.readFileSync(path.join(AKAR, 'src/components/DonasiStatusCard.vue'), 'utf8')
 
@@ -685,7 +685,26 @@ test('DON-18: Halaman /donasi memakai tagline baru tanpa banner simulasi & kartu
   assert.equal(donasiVue.includes('Diproses melalui Midtrans Snap'), false)
   assert.ok(donasiVue.includes(':mode-simulasi="modeSimulasiSandbox"'))
 
-  assert.ok(statusVue.includes('SIMULASI TERVERIFIKASI'))
-  assert.ok(statusVue.includes('Simulasi Pembayaran Berhasil Diverifikasi'))
-  assert.ok(statusVue.includes('Tidak ada uang sungguhan yang berpindah'))
+  // Kartu status pembayaran berhasil bersih & profesional
+  assert.ok(statusVue.includes('Pembayaran Berhasil Diverifikasi'))
+  assert.ok(
+    statusVue.includes(
+      'Terima kasih atas dukungan Anda untuk WarisMu. Transaksi telah berhasil diverifikasi oleh sistem kami.',
+    ),
+  )
+  assert.ok(statusVue.includes('fa-circle-check'))
+  assert.equal(statusVue.includes('SIMULASI TERVERIFIKASI'), false)
+  assert.equal(statusVue.includes('data-testid="status-sandbox-note"'), false)
+  assert.equal(statusVue.includes('Mode Simulasi Midtrans Sandbox'), false)
+  assert.equal(statusVue.includes('catatan server backend WarisMu'), false)
+  assert.equal(statusVue.includes('notifikasi webhook resmi'), false)
+  assert.equal(statusVue.includes('fa-shield-halved'), false)
+  assert.equal(statusVue.includes('Tidak ada uang sungguhan yang berpindah'), false)
+
+  // Status transaksi lain dan detail transaksi tetap terjaga
+  assert.ok(statusVue.includes('MENUNGGU PEMBAYARAN'))
+  assert.ok(statusVue.includes('KEDALUWARSA'))
+  assert.ok(statusVue.includes('GAGAL / DIBATALKAN'))
+  assert.ok(statusVue.includes('transaksi.orderId'))
+  assert.ok(statusVue.includes('formatRupiah(transaksi.amount)'))
 })

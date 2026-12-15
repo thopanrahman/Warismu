@@ -28,25 +28,14 @@ const tampilan = computed(() => {
     }
   }
   if (status.value === 'paid') {
-    if (props.modeSimulasi) {
-      return {
-        ikon: 'fa-solid fa-circle-check',
-        badge: 'SIMULASI TERVERIFIKASI',
-        badgeKelas: 'bg-forest-100 text-forest-900',
-        ikonKelas: 'bg-forest-900 text-white',
-        judul: 'Simulasi Pembayaran Berhasil Diverifikasi',
-        deskripsi:
-          'Transaksi simulasi Midtrans Sandbox telah terverifikasi melalui notifikasi webhook resmi server. Tidak ada uang sungguhan yang berpindah.',
-      }
-    }
     return {
       ikon: 'fa-solid fa-circle-check',
       badge: 'BERHASIL TERVERIFIKASI',
       badgeKelas: 'bg-forest-100 text-forest-900',
-      ikonKelas: 'bg-forest-900 text-white',
-      judul: 'Jazakumullahu Khairan — Donasi Berhasil Diterima',
+      ikonKelas: 'rounded-full bg-forest-900 text-white shadow-subtle ring-4 ring-forest-50',
+      judul: 'Pembayaran Berhasil Diverifikasi',
       deskripsi:
-        'Terima kasih atas dukungan sukarela Anda untuk keberlanjutan dan pengembangan literasi hukum waris Islam di WarisMu.',
+        'Terima kasih atas dukungan Anda untuk WarisMu. Transaksi telah berhasil diverifikasi oleh sistem kami.',
     }
   }
   if (status.value === 'pending') {
@@ -107,23 +96,24 @@ const waktuBayar = computed(() => {
 <template>
   <div
     data-testid="donasi-status-card"
-    class="max-w-2xl mx-auto p-6 sm:p-10 rounded-3xl bg-white border border-forest-900/10 shadow-card space-y-6"
+    :data-payment-env="modeSimulasi ? 'sandbox' : 'production'"
+    class="max-w-2xl mx-auto p-6 sm:p-8 rounded-3xl bg-white border border-forest-900/10 shadow-card space-y-6"
   >
     <div class="flex flex-col sm:flex-row sm:items-start gap-4">
       <div
-        class="w-14 h-14 rounded-2xl grid place-items-center text-2xl shrink-0"
-        :class="tampilan.ikonKelas"
+        class="w-14 h-14 grid place-items-center text-2xl shrink-0"
+        :class="status === 'paid' ? tampilan.ikonKelas : ['rounded-2xl', tampilan.ikonKelas]"
       >
         <i :class="tampilan.ikon" aria-hidden="true"></i>
       </div>
-      <div class="min-w-0 space-y-2">
+      <div class="min-w-0 space-y-1.5">
         <span
           class="inline-block px-2.5 py-1 rounded-lg text-[11px] font-extrabold uppercase tracking-wider"
           :class="tampilan.badgeKelas"
         >
           {{ tampilan.badge }}
         </span>
-        <h2 class="font-display text-2xl sm:text-3xl font-bold text-forest-950 leading-tight">
+        <h2 class="font-display text-2xl sm:text-3xl font-bold text-forest-950 tracking-tight leading-tight">
           {{ tampilan.judul }}
         </h2>
         <p class="text-sm text-ink-600 leading-relaxed">
@@ -171,28 +161,8 @@ const waktuBayar = computed(() => {
       </div>
     </div>
 
-    <!-- Catatan Verifikasi Server & Mode Simulasi -->
-    <div class="space-y-2">
-      <p
-        v-if="modeSimulasi"
-        data-testid="status-sandbox-note"
-        class="text-xs text-dalil-700 bg-dalil-50 border border-dalil-200/80 rounded-xl px-3.5 py-2.5 flex items-start gap-2 leading-relaxed"
-      >
-        <i class="fa-solid fa-circle-info text-dalil-600 mt-0.5 shrink-0" aria-hidden="true"></i>
-        <span>
-          <strong>Mode Simulasi Midtrans Sandbox:</strong> Transaksi ini bersifat simulasi untuk demonstrasi dan tidak melibatkan perpindahan uang sungguhan.
-        </span>
-      </p>
-      <p class="text-xs text-ink-500 flex items-start gap-2 leading-relaxed">
-        <i class="fa-solid fa-shield-halved text-forest-700 mt-0.5 shrink-0" aria-hidden="true"></i>
-        <span>
-          Status pembayaran di atas diverifikasi langsung dari catatan server backend WarisMu dan notifikasi webhook resmi Midtrans.
-        </span>
-      </p>
-    </div>
-
     <!-- Tombol Aksi -->
-    <div class="flex flex-wrap items-center gap-3 pt-2">
+    <div class="flex flex-wrap items-center gap-3 pt-1">
       <button
         v-if="status === 'pending' && bisaLanjutkanSnap"
         type="button"
